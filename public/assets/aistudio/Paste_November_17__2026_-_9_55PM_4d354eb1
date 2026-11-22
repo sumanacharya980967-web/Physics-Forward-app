@@ -1,0 +1,1025 @@
+7 prompt
+OFFICIAL SOCIAL MEDIA & COMMUNITY HANDLES
+Add the official PHYSICS FORWARD social-media and community channels throughout the Student App, Student Website, Teacher Panel where appropriate, and Admin Panel.
+The links should be clickable and open the corresponding platform.
+Official Channels
+YouTube
+https://www.youtube.com/@sumanacharya_physicsforward
+Display as:
+YouTube — PHYSICS FORWARD
+Use a YouTube icon and provide a button:
+Visit YouTube Channel
+--------------------
+Facebook
+https://www.facebook.com/physicsforward
+Display as:
+Facebook — PHYSICS FORWARD
+Button:
+Visit Facebook Page
+--------------------
+Instagram
+https://www.instagram.com/physicsforward?igsh=dGN3MGFja3Jva2M0
+Display as:
+Instagram — @physicsforward
+Button:
+Follow on Instagram
+--------------------
+Telegram
+https://t.me/sumanacharya_physicsforward
+Display as:
+Telegram — PHYSICS FORWARD
+Button:
+Join Telegram
+--------------------
+WhatsApp Channel
+https://whatsapp.com/channel/0029VbCCCCTGehELHL83HU3K
+Display as:
+WhatsApp Channel — PHYSICS FORWARD
+Button:
+Follow WhatsApp Channel
+--------------------
+WhatsApp Community/Group
+https://chat.whatsapp.com/HQiA0zocDAuL4GjFrLD7oh?mode=hqrt2
+Display as:
+WhatsApp Group — PHYSICS FORWARD
+Button:
+Join WhatsApp Group
+--------------------
+1. WEBSITE SOCIAL MEDIA SECTION
+Create a dedicated section near the footer or above the footer:
+Stay Connected With PHYSICS FORWARD
+“Follow PHYSICS FORWARD for Physics lessons, announcements, study updates, educational content and community updates.”
+Display six attractive social/community cards:
+• YouTube
+• Facebook
+• Instagram
+• Telegram
+• WhatsApp Channel
+• WhatsApp Group
+Each card must contain:
+• Platform icon
+• Platform name
+• PHYSICS FORWARD handle/name
+• Short description
+• Clickable button
+Open external social-media links safely in a new browser tab/window where appropriate.
+--------------------
+2. WEBSITE FOOTER
+Include compact social icons in the website footer:
+YouTube | Facebook | Instagram | Telegram | WhatsApp Channel | WhatsApp Group
+Each icon must link to the official URL above.
+Do not create or invent any additional social accounts.
+--------------------
+3. MOBILE APP
+Add a:
+Connect With Us
+section in the mobile app.
+It can appear on:
+• Home page
+• Menu
+• Profile/Settings
+• About Us
+• Contact Us
+Do not overcrowd the main dashboard.
+Use recognizable platform icons and clear labels.
+--------------------
+4. ADMIN PANEL SOCIAL MEDIA MANAGEMENT
+The Admin Panel must contain:
+Social Media Settings
+Allow authorized administrators to view and manage:
+• YouTube URL
+• Facebook URL
+• Instagram URL
+• Telegram URL
+• WhatsApp Channel URL
+• WhatsApp Group URL
+The currently configured official links should be pre-filled with the PHYSICS FORWARD links provided above.
+Admin should be able to:
+• Enable/disable individual social links
+• Edit links
+• Change display names
+• Change descriptions
+• Control where they appear
+• Preview links
+• Save changes
+Do not require source-code changes just to update a social-media URL.
+--------------------
+5. CENTRAL CONFIGURATION
+Social-media links should be stored in the central application configuration/database rather than being hard-coded independently in:
+• Mobile app
+• Website
+• Teacher panel
+• Admin panel
+The flow should be:
+Admin Panel → Central Backend/Database → Website + Mobile App
+If an authorized administrator changes a social-media URL, the relevant student-facing interfaces should use the updated URL.
+--------------------
+6. SOCIAL MEDIA ANALYTICS
+Do not claim that the application can automatically retrieve follower counts, likes, views or engagement statistics unless the relevant official platform API has actually been integrated and authorized.
+If analytics are added later, create an integration-ready architecture for official APIs.
+Never scrape or collect private social-media information.
+--------------------
+7. LINK SAFETY
+Treat external social-media URLs as configurable external links.
+Validate URLs before saving them through the Admin Panel.
+Only authorized administrators should be able to modify official social-media links.
+Do not allow arbitrary scripts or unsafe HTML to be inserted through social-media settings.
+--------------------
+8. CONTACT PAGE
+The Contact Us page should include:
+PHYSICS FORWARD
+Phone:8972263462
+Email:suman.acharya.980967@outlook.com
+Address:Contai, Purba Medinipur, West Bengal, India
+Then include:
+Connect With Us
+• YouTube
+• Facebook
+• Instagram
+• Telegram
+• WhatsApp Channel
+• WhatsApp Group
+Use the official links supplied in this prompt.
+--------------------
+9. ABOUT PAGE
+Add a compact:
+Follow PHYSICS FORWARD
+section to the About page with the same official social/community links.
+--------------------
+10. DESIGN
+Use the PHYSICS FORWARD brand theme consistently:
+SAFFRON + WHITE + BLACK
+Social-media icons should remain recognizable while fitting naturally into the overall design.
+Do not make the social-media section visually overpower the educational content.
+The primary purpose of the platform remains Physics education.
+--------------------
+11. IMPORTANT
+These are the current official PHYSICS FORWARD social/community links:
+YouTube:
+https://www.youtube.com/@sumanacharya_physicsforward
+Facebook:
+https://www.facebook.com/physicsforward
+Instagram:
+https://www.instagram.com/physicsforward?igsh=dGN3MGFja3Jva2M0
+Telegram:
+https://t.me/sumanacharya_physicsforward
+WhatsApp Channel:
+https://whatsapp.com/channel/0029VbCCCCTGehELHL83HU3K
+WhatsApp Group:
+https://chat.whatsapp.com/HQiA0zocDAuL4GjFrLD7oh?mode=hqrt2
+Use these exact links initially.
+Do not invent alternative handles or URLs.
+COMPLETE ADMIN CONTROL & EDITABILITY
+The PHYSICS FORWARD Admin Portal must function as a complete centralized Content Management System (CMS) and platform-control center.
+Core requirement: Wherever practical, every student-facing, teacher-facing, website-facing, and platform configuration detail must be editable from the Admin Portal without requiring a new app build or website code change.
+The Admin Portal should provide organized management sections for:
+1. Brand & Platform Identity
+• App/website name
+• Logo
+• Favicon
+• Tagline
+• Brand colors
+• Light/dark theme settings
+• App icon and splash-screen assets
+• Footer branding
+• Copyright text
+2. Programs / Learning Categories
+Admin can:
+• Create, edit, activate, deactivate, archive, and reorder programs
+• Edit program name, description, icon, image, banner, color/theme, eligibility information, and display order
+• Current programs:
+    ◦ JEE Mains
+    ◦ NEET
+    ◦ Foundation
+    ◦ Class 9
+• Add future programs without rebuilding the system
+• Control whether a program appears on the student app, website, or both
+3. Academic Structure
+Admin can manage:
+• Boards
+• Mediums/languages
+• Classes
+• Subjects
+• Courses
+• Chapters
+• Topics
+• Lessons
+• Modules
+• Assessments
+• Question categories
+• Difficulty levels
+• Exam categories
+Use a dynamic hierarchy such as:
+Program/Board → Medium → Class → Subject → Course → Chapter → Topic → Lesson → Assessment
+4. Course & Learning Content
+Admin can fully manage:
+• Course title
+• Description
+• Thumbnail
+• Banner
+• Teacher assignment
+• Course duration
+• Pricing
+• Discount
+• Enrollment rules
+• Course visibility
+• Course status
+• Chapters
+• Lessons
+• Videos
+• PDFs
+• Notes
+• Formula sheets
+• Worksheets
+• PYQs
+• Assignments
+• Practice questions
+• Download permissions
+• Preview lessons
+• Course ordering
+5. Batches
+Admin can edit:
+• Batch name
+• Program
+• Course
+• Teacher
+• Students
+• Start/end date
+• Schedule
+• Class timings
+• Capacity
+• Batch status
+• Batch description
+• Batch banner
+• Announcements
+• Enrollment rules
+6. Live & Recorded Classes
+Admin can manage:
+• Class title
+• Teacher
+• Course
+• Batch
+• Chapter/topic
+• Date
+• Start time
+• Duration
+• Meeting/live-class provider
+• Meeting link
+• Recording
+• Recording availability
+• Visibility
+• Reminders
+• Attendance settings
+7. Study Materials
+Admin can add, edit, replace, organize, publish, unpublish, and delete:
+• PDFs
+• Notes
+• Formula sheets
+• Question papers
+• PYQs
+• Worksheets
+• Assignments
+• Images
+• Documents
+• Other educational resources
+Files must remain protected and accessible only according to authorization rules.
+8. Exams & Question Bank
+Admin must have complete control over:
+• Exam title
+• Program
+• Course
+• Chapter
+• Topic
+• Question
+• Question type
+• Options
+• Correct answer
+• Explanation
+• Difficulty
+• Marks
+• Negative marking
+• Time limit
+• Start/end time
+• Attempt limits
+• Randomization
+• Question ordering
+• Instructions
+• Publishing status
+Admin can create, edit, duplicate, archive, and organize question banks and exams.
+9. Students
+Admin can manage:
+• Student profile
+• Student ID
+• Contact information
+• Program
+• Class
+• Medium
+• School information
+• Batch
+• Course enrollment
+• Access status
+• Attendance
+• Progress
+• Exam history
+• Assignment status
+• Payment status
+• Account status
+• Device/session management where supported
+Sensitive actions should require appropriate permissions and audit logging.
+10. Teachers
+Admin can manage:
+• Teacher profile
+• Photo
+• Name
+• Qualification
+• Experience
+• Subjects
+• Programs
+• Courses
+• Batches
+• Permissions
+• Account status
+• Assigned content
+• Teaching schedule
+11. Website CMS
+Admin must be able to edit the website without code changes, including:
+• Homepage hero section
+• Headlines
+• Descriptions
+• Images
+• Banners
+• Featured programs
+• Featured courses
+• Latest batches
+• Upcoming classes
+• Why Choose Us section
+• Learning features
+• Faculty
+• Testimonials
+• FAQs
+• About Us
+• Contact Us
+• Footer
+• Announcements
+• Promotional sections
+• SEO title
+• Meta description
+• Open Graph information
+12. Mobile App Content
+Admin should be able to control configurable app content such as:
+• Home-screen sections
+• Banners
+• Announcements
+• Featured courses
+• Featured programs
+• Promotional cards
+• Notifications
+• Important notices
+• Help/support content
+• Contact information
+• Social media links
+The mobile app should fetch configurable content from the central backend rather than containing duplicated hardcoded content.
+13. Social Media
+Admin can edit, enable/disable, reorder, and replace all official social/community links.
+Initially configure:
+• YouTube
+• Facebook
+• Instagram
+• Telegram
+• WhatsApp Channel
+• WhatsApp Group
+Do not invent additional social accounts.
+14. Pricing & Payments
+Authorized finance/admin users can manage:
+• Course prices
+• Batch prices
+• Discounts
+• Coupons
+• Coupon validity
+• Payment status
+• Orders
+• Invoices
+• Refund status
+• Payment-related notifications
+Never expose or store raw card/payment credentials in the application database.
+15. Notifications
+Admin can create and manage:
+• Notification title
+• Message
+• Image/icon
+• Target audience
+• Program
+• Class
+• Batch
+• Course
+• Individual students
+• Schedule
+• Priority
+• Expiry
+• Push notification settings
+16. Contact & Support
+Admin can edit:
+• Official phone number
+• Official email
+• Address
+• Support information
+• Contact form configuration
+• Enquiry categories
+• Support messages
+• FAQ/support content
+Current official contact information:
+• Phone: 8972263462
+• Email: suman.acharya.980967@outlook.com
+• Address: Contai, Purba Medinipur, West Bengal, India
+17. App & System Settings
+Admin can manage configurable:
+• Languages
+• Default language
+• Feature availability
+• Maintenance mode
+• Registration settings
+• Login settings
+• Notification settings
+• Course enrollment settings
+• File-upload limits
+• Content visibility
+• Exam settings
+• General platform settings
+Critical security settings must be restricted to Super Admin or appropriately authorized roles.
+18. Legal & Policy Pages
+Admin can edit:
+• Terms & Conditions
+• Privacy Policy
+• Refund Policy
+• Disclaimer
+• Cookie information where applicable
+• Other legal/help pages
+19. User Roles & Permissions
+Provide granular role-based permissions.
+Example roles:
+• Super Admin
+• Admin
+• Academic Admin
+• Finance Admin
+• Content Manager
+• Teacher
+• Support Staff
+Every role must have explicitly defined permissions.
+For example:
+• Teacher → academic content assigned to them
+• Content Manager → learning content but not financial settings
+• Finance Admin → payments/refunds but not security configuration
+• Super Admin → complete platform administration
+20. Audit Logs
+Every important administrative modification must be recorded.
+Log:
+• Who performed the action
+• What was changed
+• Previous value where appropriate
+• New value where appropriate
+• Date/time
+• Target object
+• Action type
+• Success/failure
+• Relevant security metadata
+Audit logs should be protected from unauthorized modification or deletion.
+CENTRAL SOURCE OF TRUTH
+All editable information must be stored in the central backend/database/CMS.
+Do NOT create separate hardcoded copies of the same information in:
+• Student app
+• Student website
+• Teacher panel
+• Admin panel
+Example:
+If an administrator changes a course title from the Admin Portal, that updated title should automatically appear wherever that course is displayed, subject to caching and synchronization rules.
+If an administrator changes a teacher assignment, the updated assignment should propagate to the relevant teacher and student views.
+If an administrator changes a social-media link, the website and app should use the updated link.
+If an administrator changes a course price, new pricing should be reflected according to the platform's payment/enrollment rules.
+IMPORTANT SAFETY & ARCHITECTURE RULE
+"Editable from Admin Portal" does NOT mean that the client application should be allowed to directly modify the database.
+All changes must go through authenticated, authorized backend/API operations with:
+• Role-based access control
+• Server-side validation
+• Object-level authorization
+• Input validation
+• Audit logging
+• Rate limiting where appropriate
+• Secure file handling
+• Transactional operations for critical changes
+• Re-authentication/MFA for sensitive operations where appropriate
+The frontend must never be trusted for authorization.
+NO-CODE-CHANGE CONTENT MANAGEMENT
+For normal content and configuration changes, an administrator should NOT need to:
+• Modify source code
+• Rebuild the mobile application
+• Redeploy the website
+• Edit database records manually
+• Modify configuration files manually
+The Admin Portal should provide proper forms, editors, selectors, media uploaders, toggles, tables, filters, previews, confirmation dialogs, and publish/unpublish controls.
+PUBLISHING WORKFLOW
+For important content, support:
+Draft → Preview → Publish → Update → Unpublish/Archive
+Where appropriate, allow scheduled publishing.
+DO NOT OVERPROMISE
+Only describe a feature as implemented when the generated system actually implements it.
+If an external service, API, payment gateway, live-class provider, email provider, SMS provider, storage provider, or other credential is required, clearly separate:
+1. Implemented application functionality
+2. Configuration required
+3. External credentials/integration required
+Do not use fake backend operations merely to make the UI appear functional.
+The website, app, teacher panel, admin app should be interactive and mutually connected
+FULLY CONNECTED & INTERACTIVE ECOSYSTEM
+This is a CRITICAL requirement.
+The PHYSICS FORWARD Student Mobile App, Student Website, Teacher Panel, and Admin App/Dashboard must be fully interactive and mutually connected through one secure central backend and database.
+Do NOT build four independent applications with separate fake/sample data.
+The architecture must work as:
+STUDENT MOBILE APP↕SECURE CENTRAL BACKEND / API↕CENTRAL DATABASE↕STUDENT WEBSITE
+and:
+TEACHER PANEL↕SECURE CENTRAL BACKEND / API↕CENTRAL DATABASE
+and:
+ADMIN APP / ADMIN PANEL↕SECURE CENTRAL BACKEND / API↕CENTRAL DATABASE
+All applications must communicate with the same source of truth.
+--------------------
+1. REAL-TIME DATA CONNECTION
+When information is changed from one authorized panel, the appropriate changes must be reflected throughout the ecosystem.
+For example:
+Admin creates a course
+Admin App:→ Creates “JEE Mains Physics”
+Database:→ Stores the course
+Student Website:→ Course appears automatically
+Student App:→ Course appears automatically
+Teacher Panel:→ Authorized teacher can see/manage the course
+--------------------
+Teacher creates a live class
+Teacher Panel:→ Creates live class
+Database:→ Stores schedule and class information
+Student App:→ Shows upcoming class
+Student Website:→ Shows upcoming class
+Admin Panel:→ Shows the scheduled class
+Notification System:→ Sends configured notification/reminder
+--------------------
+Teacher uploads a recorded lecture
+Teacher Panel:→ Uploads recording
+Secure Storage:→ Stores video/file
+Database:→ Stores lesson metadata
+Student App:→ Recording becomes available to authorized students
+Student Website:→ Same recording becomes available
+Admin Panel:→ Admin can view/manage the recording
+--------------------
+Admin publishes an exam
+Admin App:→ Creates/publishes exam
+Database:→ Exam becomes active
+Student App:→ Exam appears under Exams
+Student Website:→ Same exam appears under Exams
+Teacher Panel:→ Authorized teacher can monitor/manage according to permissions
+--------------------
+Student completes an exam
+Student App:→ Student submits exam
+Backend:→ Validates submission
+Database:→ Stores attempt/result data
+Student Website:→ Student can view the result when published
+Teacher Panel:→ Authorized teacher can view student performance
+Admin Panel:→ Admin can view overall examination analytics
+--------------------
+2. SINGLE USER ACCOUNT SYSTEM
+Use one central identity/account system.
+A student should be able to:
+• Register through the website
+• Log in through the website
+• Log in through the mobile app
+• Use the same account
+• See the same courses
+• See the same batches
+• See the same exam history
+• See the same results
+• See the same payment history
+• See the same profile
+• Continue learning from either platform
+Progress must synchronize between the website and mobile app.
+Example:
+If a student watches 35 minutes of a recorded class on the mobile app, the website should show the updated progress when the student logs in.
+--------------------
+3. CENTRAL DATABASE
+Use a single central database architecture.
+Do not create separate databases for:
+• Mobile app
+• Website
+• Teacher panel
+• Admin panel
+All important data should come from the central backend/database.
+Important entities include:
+UsersStudentsTeachersAdminsRolesPermissionsProgramsCoursesBatchesEnrollmentsLessonsLiveClassesRecordedClassesStudyMaterialsAssignmentsExamsQuestionsExamAttemptsResultsAttendancePaymentsOrdersCouponsNotificationsAnnouncementsBookmarksVideoProgressSupportTicketsAuditLogsAppSettingsWebsiteContent
+--------------------
+4. CENTRAL API / BACKEND
+Create a secure backend/API layer between clients and the database.
+The clients should be:
+• Student Mobile App
+• Student Website
+• Teacher Panel
+• Admin App
+Do not allow the clients to directly perform privileged database operations.
+The backend must handle:
+• Authentication
+• Authorization
+• User roles
+• Course access
+• Enrollment
+• Payments
+• Exam logic
+• Results
+• File access
+• Video access
+• Notifications
+• Admin operations
+• Teacher operations
+• Student operations
+--------------------
+5. ROLE-BASED ACCESS
+The same authentication infrastructure can support different roles, but permissions must be strictly separated.
+STUDENT
+Can:
+• View enrolled content
+• Attend classes
+• Watch authorized recordings
+• Download authorized materials
+• Take exams
+• Submit assignments
+• View own results
+• Manage own profile
+TEACHER
+Can:
+• Manage assigned courses
+• Manage assigned batches
+• Schedule classes
+• Upload recordings
+• Upload materials
+• Create assignments
+• Create/manage exams according to permissions
+• View authorized student performance
+• Send announcements
+ADMIN
+Can:
+• Manage students
+• Manage teachers
+• Manage programs
+• Manage courses
+• Manage batches
+• Manage classes
+• Manage exams
+• Manage results
+• Manage payments
+• Manage notifications
+• Manage website
+• Manage application settings
+SUPER ADMIN
+Has the highest authorized level and can:
+• Manage administrators
+• Manage permissions
+• Manage critical settings
+• View audit logs
+• Manage integrations
+• Manage security settings
+Never rely on hiding UI elements alone for authorization. Enforce permissions server-side.
+--------------------
+6. ADMIN APP AS THE CENTRAL CONTROL CENTER
+The Admin App/Dashboard should function as the main control center of PHYSICS FORWARD.
+The administrator should be able to control:
+Academic Content
+• Programs
+• Courses
+• Chapters
+• Lessons
+• Teachers
+• Batches
+• Live classes
+• Recorded classes
+• Study materials
+• Assignments
+• Exams
+• Questions
+• Results
+Students
+• Add student
+• Edit student
+• Suspend/reactivate account
+• Assign courses
+• Assign batches
+• View enrollment
+• View attendance
+• View learning progress
+Teachers
+• Add teacher
+• Edit teacher
+• Assign courses
+• Assign batches
+• Manage permissions
+Payments
+• Courses/pricing
+• Orders
+• Transactions
+• Payment status
+• Refunds
+• Coupons
+• Revenue reports
+Website
+• Homepage
+• Courses
+• Program information
+• Faculty
+• FAQs
+• Announcements
+• Contact information
+• Footer
+• Legal pages
+App
+• App settings
+• Notifications
+• Branding
+• Language
+• Feature availability
+• Maintenance mode
+--------------------
+7. TEACHER PANEL MUST BE CONNECTED
+The Teacher Panel is not a static dashboard.
+Every action performed by a teacher should communicate with the central backend.
+For example:
+Teacher creates:“Chapter 3 — Laws of Motion”
+The system should automatically make the chapter available to enrolled students after publication.
+Teacher schedules:
+Live Class — Friday, 7:00 PM
+The class should automatically appear in:
+• Student App
+• Student Website
+• Teacher Calendar
+• Admin Dashboard
+according to permissions.
+--------------------
+8. ADMIN-TEACHER INTERACTION
+Admin should be able to control teacher permissions.
+Example:
+Admin assigns:
+Teacher A → JEE Mains Physics Batch 1
+Teacher A can then access only the authorized resources.
+If Admin removes that assignment:
+Teacher A should immediately lose access to that batch according to the active session/authorization model.
+--------------------
+9. STUDENT-TEACHER INTERACTION
+Create controlled communication features.
+Students may be able to:
+• Ask academic questions
+• Submit assignments
+• Receive teacher feedback
+• View announcements
+• View class information
+Teachers can:
+• Respond where enabled
+• Provide feedback
+• Publish announcements
+• Review assignments
+• View authorized performance information
+Keep student privacy protected.
+--------------------
+10. ADMIN-TO-STUDENT COMMUNICATION
+Admin should be able to send:
+• General announcements
+• Batch announcements
+• Course announcements
+• Exam reminders
+• Important notices
+• Payment-related notifications
+Target notifications by:
+• All students
+• Program
+• Class
+• Batch
+• Course
+• Individual student
+--------------------
+11. REAL-TIME / NEAR-REAL-TIME UPDATES
+Where appropriate, use real-time listeners or event-driven updates.
+Examples:
+• New announcement
+• Live class status
+• New course content
+• Exam publication
+• Result publication
+• Payment confirmation
+• Teacher feedback
+Do not require the student to completely restart the application to receive ordinary updates.
+Use appropriate caching and synchronization strategies so the system remains performant.
+--------------------
+12. SYNCHRONIZED VIDEO PROGRESS
+Video progress must be stored centrally.
+Example:
+Student watches:
+JEE Mains → Physics → Mechanics → Lecture 4
+Mobile:→ 42% completed
+Backend:→ Saves progress
+Website:→ Shows 42% completed
+Student continues from:→ approximately the saved position
+Apply suitable validation and security so progress data cannot be manipulated to gain unauthorized access.
+--------------------
+13. SYNCHRONIZED EXAM DATA
+Exam data must remain consistent across platforms.
+A student's exam attempt should be associated with the central account.
+If an exam is started on a supported platform, the backend should maintain the authoritative:
+• Start time
+• Attempt
+• Answers
+• Submission state
+• Score
+• Result
+Do not calculate or trust critical exam state only on the client.
+--------------------
+14. PAYMENT SYNCHRONIZATION
+Payments must be centrally managed.
+Example:
+Student purchases:
+JEE Mains Physics Batch
+Payment gateway:→ Processes payment
+Backend:→ Verifies payment
+Database:→ Stores verified transaction
+Enrollment:→ Activated
+Student App:→ Batch becomes available
+Student Website:→ Batch becomes available
+Admin:→ Sees transaction
+Teacher:→ Sees student in authorized batch
+Never grant paid access based solely on a frontend “payment successful” message.
+--------------------
+15. CONTENT ACCESS CONTROL
+Paid/private content must only be accessible to authorized students.
+Before serving protected:
+• Videos
+• PDFs
+• Notes
+• Exams
+• Courses
+• Classes
+verify authorization on the backend.
+Do not expose permanent public URLs for protected content where avoidable.
+--------------------
+16. WEBSITE ↔ APP CONSISTENCY
+The website and mobile app should provide consistent information.
+If Admin changes:
+Course price
+the updated price should appear on the website and mobile app.
+If Admin changes:
+Batch schedule
+the updated schedule should appear wherever that batch is displayed.
+If Admin changes:
+Contact phone number
+the updated contact information should appear on the relevant website/app screens.
+Avoid hard-coding data that the Admin is expected to control.
+--------------------
+17. ADMIN CMS
+Create a content-management system so the Admin can update website/app content without changing source code.
+Manage:
+• Homepage banners
+• Text
+• Images
+• Course highlights
+• Announcements
+• FAQs
+• Contact information
+• Social links
+• Footer
+• Legal information
+Use draft/publish states where appropriate.
+--------------------
+18. SECURITY OF THE CONNECTED SYSTEM
+Because all applications share important data, security must be treated as a core architectural requirement.
+Implement:
+• Secure authentication
+• MFA for administrators
+• Strong authorization
+• Role-based access control
+• Object-level authorization
+• API security
+• Rate limiting
+• Secure session management
+• Input validation
+• Secure file access
+• Secure payment verification
+• Audit logs
+• Secret management
+• Database security rules
+• Encryption in transit
+• Appropriate encryption at rest
+• Secure error handling
+• Protection against injection
+• Protection against XSS
+• CSRF protection where applicable
+• Protection against privilege escalation
+• Protection against IDOR/object-level access vulnerabilities
+• Account/session monitoring where appropriate
+Never put private API keys, database credentials, payment secrets or administrator credentials in client-side code.
+--------------------
+19. DATA FLOW PRINCIPLE
+Use this fundamental rule throughout development:
+ONE SOURCE OF TRUTH
+The database/backend is authoritative.
+The mobile app, website, teacher panel and admin panel are clients of the central system.
+Do not create fake independent data in each interface.
+Do not use hard-coded sample data once the relevant backend feature has been implemented.
+Sample/demo data may be used initially, but it must come from the same database architecture and be clearly replaceable.
+--------------------
+20. OFFLINE & NETWORK HANDLING
+The mobile app should gracefully handle poor internet connections.
+Where appropriate:
+• Cache non-sensitive information
+• Show offline status
+• Retry failed requests
+• Prevent duplicate submissions
+• Resume interrupted operations
+• Synchronize when connectivity returns
+However, sensitive operations such as payment verification and final exam submission must always be validated by the server.
+--------------------
+21. SYSTEM ARCHITECTURE
+The final architecture should conceptually be:
+PHYSICS FORWARD | ┌────────────┼────────────┐ | | | STUDENT APP WEBSITE TEACHER PANEL | | | └────────────┼────────────┘ | SECURE API/BACKEND | ┌────────────┼────────────┐ | | | DATABASE STORAGE AUTHENTICATION | | └────────────┬────────────┘ | ADMIN PANEL | ADMIN CONTROL CENTER
+All components must communicate through properly authenticated and authorized backend services.
+--------------------
+22. FINAL REQUIREMENT
+The generated PHYSICS FORWARD system must feel like one unified platform, not four unrelated applications.
+A change made by an authorized administrator or teacher should flow through the central system and become visible to the appropriate users.
+A student should experience the same account and learning journey whether they use:
+Mobile App → Website
+A teacher should manage content through:
+Teacher Panel → Central Backend
+An administrator should control the entire ecosystem through:
+Secure Admin App → Central Backend
+The final product must therefore be:
+Interactive + Connected + Synchronized + Secure + Scalable + Real-data-driven
+Do not deliver four disconnected UI prototypes.Build a connected architecture capable of becoming a real production EdTech platform.
+ADD WBJEE AS AN INITIAL PROGRAM
+Add WBJEE to the initial PHYSICS FORWARD program/course configuration.
+The initial student-facing programs should now be:
+4. Class 9
+5. Class 10
+6. Class 11
+7. Class 12
+8. NEET
+9. JEE Mains
+10. WBJEE
+11. Foundation
+WBJEE COURSE STRUCTURE
+Configure WBJEE using the same dynamic backend architecture:
+WBJEE → Subject → Course → Chapter → Topic → Lesson → Assessment
+Initially support:
+• Physics
+• Mathematics
+• Chemistry
+The Admin Portal must be able to add or remove subjects from WBJEE later.
+WBJEE BATCHES
+Create WBJEE as a selectable program for batch creation.
+Admin can create multiple WBJEE batches, for example:
+• WBJEE Physics Batch
+• WBJEE Full Preparation Batch
+• WBJEE Revision Batch
+• Any future WBJEE batch
+Do not hardcode these example batch names. The Admin Portal must allow authorized administrators to create, rename, duplicate, reorder, activate, deactivate, archive, and modify WBJEE batches.
+Each WBJEE batch can have:
+• Batch name
+• Program = WBJEE
+• Subjects
+• Courses
+• Assigned teachers
+• Students
+• Start/end dates
+• Class schedule
+• Live classes
+• Recorded classes
+• Study materials
+• Assignments
+• Tests/exams
+• Pricing
+• Enrollment rules
+• Announcements
+• Batch status
+STUDENT APP & WEBSITE
+WBJEE should automatically appear in the student-facing program/course discovery areas once it is published and activated by Admin.
+Do not create a separate hardcoded WBJEE implementation.
+Use the same reusable course, batch, lesson, examination, payment, notification, and progress systems used by the other programs.
+ADMIN CONTROL
+The Admin Portal must provide complete control over WBJEE:
+• Create/edit/delete/archive WBJEE courses
+• Create/edit/archive WBJEE batches
+• Add/remove subjects
+• Assign teachers
+• Add chapters and lessons
+• Upload materials
+• Schedule live classes
+• Upload recordings
+• Create assignments
+• Create exams/question banks
+• Set pricing
+• Manage enrollments
+• Publish/unpublish content
+• Reorder courses and batches
+• Send targeted notifications
+• View student progress and performance
+Any changes made by Admin must propagate through the central backend to the authorized student app, website, teacher panel, and admin views.
+UPDATED INITIAL PROGRAM LIST
+The initial database configuration should contain:
+Class 9 | Class 10 | Class 11 | Class 12 | NEET | JEE Mains | WBJEE | Foundation
+These are only the initial programs. The architecture must remain fully dynamic so Admin can later add additional boards, classes, subjects, programs, examinations, courses, and batches without rebuilding the core applications.

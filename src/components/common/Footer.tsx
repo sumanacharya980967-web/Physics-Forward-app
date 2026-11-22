@@ -1,40 +1,67 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
-import { Atom, Phone, Mail, MapPin, ArrowRight, ShieldCheck, Heart } from 'lucide-react';
+import { Atom, Phone, Mail, MapPin, ArrowRight, ShieldCheck, X } from 'lucide-react';
 import { CompactFooterSocialIcons } from '../social/OfficialSocialChannels';
+import { AppSettings, Board, Program } from '../../types';
 
-export const Footer: React.FC = () => {
+interface FooterProps {
+  settings?: AppSettings;
+  boards?: Board[];
+  programs?: Program[];
+}
+
+export const Footer: React.FC<FooterProps> = ({ settings, boards = [], programs = [] }) => {
   const { t } = useLanguage();
+  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | 'refund' | null>(null);
+
+  const brandName = settings?.brandName || 'PHYSICS FORWARD';
+  const brandParts = brandName.split(' ');
+  const brandFirst = brandParts[0] || 'PHYSICS';
+  const brandRest = brandParts.slice(1).join(' ') || 'FORWARD';
+  const phone = settings?.contactPhone || '8972263462';
+  const email = settings?.contactEmail || 'suman.acharya.980967@outlook.com';
+  const address = settings?.contactAddress || 'Contai, Purba Medinipur, West Bengal, India';
+  const activeBoards = boards.filter(b => b.active);
+  const activePrograms = programs.filter(p => p.active && !p.archived).slice(0, 6);
+
+  const legalPages = settings?.websiteCms?.legalPages || {
+    privacyPolicy:
+      'PHYSICS FORWARD collects only essential student contact and enrollment records to deliver live classes, study materials, and assessment analytics. Payment credentials are never stored directly on our servers.',
+    termsOfService:
+      'Enrolled students receive single-user access to recorded lectures, downloadable study handouts, and timed online mock tests for the validity period of their chosen batch.',
+    refundPolicy:
+      'Course fee refund requests are eligible within 7 days of enrollment prior to accessing 25% of downloadable materials, processed by Finance Admin with an audit invoice.'
+  };
 
   return (
     <footer className="bg-[#111111] text-white border-t border-neutral-800">
-      {/* Upper Newsletter / Consultation CTA */}
+      {/* Upper Consultation CTA */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 border-b border-neutral-800">
         <div className="bg-neutral-900/80 rounded-2xl p-6 sm:p-8 border border-neutral-800 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="space-y-1 text-center md:text-left">
             <h3 className="text-xl font-bold tracking-tight">
               {t(
-                'ভৌতবিজ্ঞান ও পদার্থবিদ্যায় সেরা প্রস্তুতির জন্য যোগাযোগ করো',
-                'Connect with PHYSICS FORWARD for Physics Mastery'
+                `ভৌতবিজ্ঞান ও পদার্থবিদ্যায় সেরা প্রস্তুতির জন্য যোগাযোগ করো`,
+                `Connect with ${brandName} for Physics Mastery`
               )}
             </h3>
             <p className="text-neutral-400 text-sm">
               {t(
-                'পশ্চিমবঙ্গ মধ্যশিক্ষা পর্ষদ ও উচ্চমাধ্যমিকের নিয়মিত লাইভ ও অফলাইন সাপোর্ট।',
-                'Dedicated academic guidance for West Bengal Board & Council students.'
+                settings?.footerBranding || 'পশ্চিমবঙ্গ মধ্যশিক্ষা পর্ষদ ও উচ্চমাধ্যমিকের নিয়মিত লাইভ ও অফলাইন সাপোর্ট।',
+                settings?.footerBranding || 'Dedicated academic guidance for school boards & competitive entrance exams.'
               )}
             </p>
           </div>
           <div className="flex items-center gap-3">
             <a
-              href="tel:8972263462"
+              href={`tel:${phone}`}
               className="inline-flex items-center gap-2 bg-[#FF9933] text-black font-bold text-sm px-5 py-2.5 rounded-xl hover:bg-[#ffaa55] transition-all shadow-md shadow-orange-500/10"
             >
               <Phone className="w-4 h-4" />
-              <span>{t('কল করো: 8972263462', 'Call: 8972263462')}</span>
+              <span>{t(`কল করো: ${phone}`, `Call: ${phone}`)}</span>
             </a>
             <a
-              href="mailto:suman.acharya.980967@outlook.com"
+              href={`mailto:${email}`}
               className="inline-flex items-center gap-2 bg-neutral-800 text-white font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-neutral-700 transition-all border border-neutral-700"
             >
               <Mail className="w-4 h-4 text-[#FF9933]" />
@@ -54,81 +81,80 @@ export const Footer: React.FC = () => {
                 <Atom className="w-5 h-5" />
               </div>
               <span className="font-extrabold text-xl tracking-tight text-white">
-                PHYSICS <span className="text-[#FF9933]">FORWARD</span>
+                {brandFirst} <span className="text-[#FF9933]">{brandRest}</span>
               </span>
             </div>
             <p className="text-sm font-semibold text-[#FF9933]">
-              “Understand Physics. Move Forward.”
+              “{t(settings?.taglineBn || 'পদার্থবিজ্ঞান বোঝো, এগিয়ে চলো।', settings?.tagline || 'Understand Physics. Move Forward.')}”
             </p>
             <p className="text-xs text-neutral-400 leading-relaxed">
               {t(
-                'বাংলা মাধ্যমের শিক্ষার্থীদের পদার্থবিজ্ঞানের ভিত্তি সুদৃঢ় করতে তৈরি একটি আধুনিক ও নির্ভরযোগ্য শিক্ষামূলক প্ল্যাটফর্ম। গাণিতিক দক্ষতা, লাইভ ক্লাস এবং অধ্যায়ভিত্তিক পরীক্ষার মাধ্যমে প্রস্তুতি।',
-                'Concept-focused Physics learning for Bengali-medium students with live classes, recorded lessons, study materials, practice and online examinations.'
+                settings?.websiteCms?.aboutTextBn ||
+                  'বাংলা মাধ্যমের শিক্ষার্থীদের পদার্থবিজ্ঞানের ভিত্তি সুদৃঢ় করতে তৈরি একটি আধুনিক ও নির্ভরযোগ্য শিক্ষামূলক প্ল্যাটফর্ম।',
+                settings?.websiteCms?.aboutText ||
+                  'Concept-focused Physics learning with live classes, recorded lessons, study materials, practice and online examinations.'
               )}
             </p>
             <div className="pt-2 text-xs text-neutral-500">
               <span className="inline-flex items-center gap-1.5 text-neutral-400">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#FF9933]" />
-                {t('নিরাপদ ও স্বীকৃত শিক্ষণ পরিবেশ', 'Verified & Secure Learning Ecosystem')}
+                {t('নিরাপদ ও স্বীকৃত শিক্ষণ পরিবেশ', 'Verified & Encrypted Ecosystem')}
               </span>
             </div>
           </div>
 
-          {/* Scalable Boards & Classes */}
+          {/* Dynamic Boards & Programs */}
           <div className="space-y-3">
             <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-              {t('শিক্ষা পর্ষদ ও শ্রেণী', 'Boards & Classes')}
+              {t('সক্রিয় শিক্ষা পর্ষদ ও প্রোগ্রাম', 'Active Boards & Programs')}
             </h4>
             <ul className="space-y-2 text-xs text-neutral-300">
-              <li className="hover:text-[#FF9933] transition-colors cursor-pointer flex items-center gap-1.5">
-                <ArrowRight className="w-3 h-3 text-[#FF9933]" />
-                WBBSE - {t('পশ্চিমবঙ্গ মধ্যশিক্ষা পর্ষদ (Class 9 - 10)', 'Madhyamik (Class 9 - 10)')}
-              </li>
-              <li className="hover:text-[#FF9933] transition-colors cursor-pointer flex items-center gap-1.5">
-                <ArrowRight className="w-3 h-3 text-[#FF9933]" />
-                WBCHSE - {t('উচ্চমাধ্যমিক বিজ্ঞান (Class 11 - 12)', 'Higher Secondary Science (11 - 12)')}
-              </li>
-              <li className="hover:text-[#FF9933] transition-colors cursor-pointer flex items-center gap-1.5 text-neutral-400">
-                <ArrowRight className="w-3 h-3 text-neutral-600" />
-                CBSE & ICSE {t('(আসন্ন নতুন সেশন)', '(Upcoming New Sessions)')}
-              </li>
-              <li className="hover:text-[#FF9933] transition-colors cursor-pointer flex items-center gap-1.5">
-                <ArrowRight className="w-3 h-3 text-[#FF9933]" />
-                WBJEE / NEET {t('পদার্থবিজ্ঞান ফাউন্ডেশন', 'Physics Foundation')}
-              </li>
+              {activeBoards.length > 0 ? (
+                activeBoards.slice(0, 4).map(b => (
+                  <li key={b.id} className="hover:text-[#FF9933] transition-colors flex items-center gap-1.5">
+                    <ArrowRight className="w-3 h-3 text-[#FF9933] shrink-0" />
+                    <span>{b.code} — {t(b.nameBn || b.name, b.name)}</span>
+                  </li>
+                ))
+              ) : (
+                <li className="flex items-center gap-1.5">
+                  <ArrowRight className="w-3 h-3 text-[#FF9933]" /> WBBSE / WBCHSE / CBSE / ICSE
+                </li>
+              )}
+              {activePrograms.length > 0 && (
+                <li className="pt-1 text-[11px] text-neutral-400">
+                  {t('প্রোগ্রামসমূহ:', 'Programs:')} {activePrograms.map(p => p.name).join(' • ')}
+                </li>
+              )}
             </ul>
           </div>
 
-          {/* Academic Features & Subjects */}
+          {/* Academic Features */}
           <div className="space-y-3">
             <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
               {t('বিষয় ও ফিচারসমূহ', 'Subjects & Learning Features')}
             </h4>
             <ul className="space-y-2 text-xs text-neutral-300">
-              <li className="hover:text-[#FF9933] transition-colors flex items-center gap-1.5">
+              <li className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF9933]"></span>
-                {t('পদার্থবিজ্ঞান / ভৌতবিজ্ঞান (মূল ফোকাস)', 'Physics / Physical Science (Primary Focus)')}
+                {t('পদার্থবিজ্ঞান / ভৌতবিজ্ঞান', 'Physics / Physical Science')}
               </li>
-              <li className="text-neutral-400 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-neutral-600"></span>
-                {t('গণিত ও রসায়ন (শীঘ্রই উপলব্ধ)', 'Mathematics & Chemistry (Upcoming)')}
-              </li>
-              <li className="hover:text-[#FF9933] transition-colors flex items-center gap-1.5">
+              <li className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF9933]"></span>
                 {t('ফর্মুলা ব্যাঙ্ক ও ফিজিক্স ক্যালকুলেটর', 'Formula Bank & Physics Calculator')}
               </li>
-              <li className="hover:text-[#FF9933] transition-colors flex items-center gap-1.5">
+              <li className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF9933]"></span>
-                {t('টাইমড অনলাইন মক টেস্ট ও স্বয়ংক্রিয় রেজাল্ট', 'Timed Online Mock Tests & Instant Results')}
+                {t('টাইমড অনলাইন মক টেস্ট ও স্বয়ংক্রিয় রেজাল্ট', 'Timed Online Mock Tests & Auto-Grading')}
               </li>
-              <li className="hover:text-[#FF9933] transition-colors flex items-center gap-1.5">
+              <li className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF9933]"></span>
-                {t('বিগত ৫ বছরের বোর্ড প্রশ্ন সমাধান (PDF)', 'Last 5 Years Solved Board Papers (PDF)')}
+                {t('হ্যান্ডআউট নোটস ও PYQ সমাধান (PDF)', 'Study Notes & Solved PYQs (PDF)')}
               </li>
             </ul>
           </div>
 
-          {/* Official Contact Info (Mandatory) */}
+          {/* Official Contact Info */}
           <div className="space-y-3">
             <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
               {t('অফিসিয়াল যোগাযোগ', 'Official Contact Information')}
@@ -136,59 +162,94 @@ export const Footer: React.FC = () => {
             <div className="space-y-2.5 text-xs text-neutral-300">
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-[#FF9933] shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold text-white">Contai, Purba Medinipur</p>
-                  <p className="text-neutral-400">West Bengal, India</p>
-                </div>
+                <p className="text-neutral-300">{address}</p>
               </div>
 
               <div className="flex items-center gap-2.5">
                 <Phone className="w-4 h-4 text-[#FF9933] shrink-0" />
-                <a href="tel:8972263462" className="hover:text-[#FF9933] font-medium text-white transition-colors">
-                  8972263462
+                <a href={`tel:${phone}`} className="hover:text-[#FF9933] font-medium text-white transition-colors">
+                  {phone}
                 </a>
               </div>
 
               <div className="flex items-center gap-2.5">
                 <Mail className="w-4 h-4 text-[#FF9933] shrink-0" />
-                <a
-                  href="mailto:suman.acharya.980967@outlook.com"
-                  className="hover:text-[#FF9933] break-all text-neutral-300 transition-colors"
-                >
-                  suman.acharya.980967@outlook.com
+                <a href={`mailto:${email}`} className="hover:text-[#FF9933] break-all text-neutral-300 transition-colors">
+                  {email}
                 </a>
               </div>
 
-              {/* Official Social Links in Contact column */}
               <div className="pt-2">
                 <p className="text-[11px] font-bold text-neutral-400 mb-2">
                   {t('অফিসিয়াল চ্যানেলসমূহ', 'Official Channels')}:
                 </p>
-                <CompactFooterSocialIcons />
+                <CompactFooterSocialIcons channels={settings?.socialChannels} />
               </div>
             </div>
           </div>
         </div>
 
-        {/* Bottom Bar with Copyright, Social Media Links and Legal */}
+        {/* Bottom Bar with Dynamic Copyright & Legal Modals */}
         <div className="mt-12 pt-6 border-t border-neutral-800 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-neutral-400">
-          <p>© {new Date().getFullYear()} PHYSICS FORWARD. All rights reserved.</p>
+          <p>{t(settings?.copyrightTextBn || `© ${new Date().getFullYear()} ${brandName}. সর্বস্বত্ব সংরক্ষিত।`, settings?.copyrightText || `© ${new Date().getFullYear()} ${brandName}. All rights reserved.`)}</p>
 
-          {/* Compact Official Social Icon Row */}
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-neutral-400 hidden lg:inline">Official Handles:</span>
-            <CompactFooterSocialIcons />
+            <CompactFooterSocialIcons channels={settings?.socialChannels} />
           </div>
 
-          <div className="flex items-center gap-6 text-xs text-neutral-400">
-            <span className="hover:text-white cursor-pointer">{t('গোপনীয়তা নীতি', 'Privacy Policy')}</span>
+          <div className="flex items-center gap-4 sm:gap-6 text-xs text-neutral-400">
+            <button onClick={() => setLegalModal('privacy')} className="hover:text-white cursor-pointer">
+              {t('গোপনীয়তা নীতি', 'Privacy Policy')}
+            </button>
             <span>•</span>
-            <span className="hover:text-white cursor-pointer">{t('শর্তাবলী', 'Terms & Conditions')}</span>
+            <button onClick={() => setLegalModal('terms')} className="hover:text-white cursor-pointer">
+              {t('শর্তাবলী', 'Terms & Conditions')}
+            </button>
             <span>•</span>
-            <span className="hover:text-white cursor-pointer">{t('রিফান্ড নীতি', 'Refund Policy')}</span>
+            <button onClick={() => setLegalModal('refund')} className="hover:text-white cursor-pointer">
+              {t('রিফান্ড নীতি', 'Refund Policy')}
+            </button>
           </div>
         </div>
       </div>
+
+      {legalModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white rounded-2xl max-w-lg w-full p-6 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 pb-3">
+              <h4 className="font-bold text-base">
+                {legalModal === 'privacy'
+                  ? t('গোপনীয়তা নীতি', 'Privacy Policy')
+                  : legalModal === 'terms'
+                  ? t('শর্তাবলী', 'Terms & Conditions')
+                  : t('রিফান্ড নীতি', 'Refund Policy')}
+              </h4>
+              <button
+                onClick={() => setLegalModal(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300 whitespace-pre-wrap">
+              {legalModal === 'privacy'
+                ? legalPages.privacyPolicy
+                : legalModal === 'terms'
+                ? legalPages.termsOfService
+                : legalPages.refundPolicy}
+            </p>
+            <div className="flex justify-end">
+              <button
+                onClick={() => setLegalModal(null)}
+                className="px-4 py-2 rounded-xl bg-[#FF9933] text-black text-xs font-bold"
+              >
+                {t('বন্ধ করুন', 'Close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </footer>
   );
 };

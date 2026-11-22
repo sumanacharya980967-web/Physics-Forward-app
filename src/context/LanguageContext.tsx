@@ -1,15 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-
-type Language = 'bn' | 'en';
+import React, { createContext, useContext, useState } from 'react';
+import { Language } from '../types';
 
 interface LanguageContextType {
   language: Language;
+  lang: Language;
   setLanguage: (lang: Language) => void;
   t: (bn: string, en: string) => string;
 }
 
 const LanguageContext = createContext<LanguageContextType>({
   language: 'bn',
+  lang: 'bn',
   setLanguage: () => {},
   t: (bn) => bn
 });
@@ -29,7 +30,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t }}>
+    <LanguageContext.Provider value={{ language, lang: language, setLanguage, t }}>
       {children}
     </LanguageContext.Provider>
   );

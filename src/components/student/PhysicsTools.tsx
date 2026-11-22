@@ -15,9 +15,26 @@ import {
   HelpCircle
 } from 'lucide-react';
 
-export const PhysicsTools: React.FC = () => {
+interface PhysicsToolsProps {
+  compact?: boolean;
+}
+
+const PHYSICS_CONSTANTS = [
+  { symbol: 'c', name: 'Speed of light in vacuum', value: '3.00 × 10⁸ m/s' },
+  { symbol: 'G', name: 'Universal gravitational constant', value: '6.674 × 10⁻¹¹ N·m²/kg²' },
+  { symbol: 'h', name: "Planck's constant", value: '6.626 × 10⁻³⁴ J·s' },
+  { symbol: 'e', name: 'Elementary charge', value: '1.602 × 10⁻¹⁹ C' },
+  { symbol: 'g', name: 'Acceleration due to gravity', value: '9.806 m/s²' },
+  { symbol: 'R', name: 'Universal gas constant', value: '8.314 J/(mol·K)' },
+  { symbol: 'N_A', name: "Avogadro's number", value: '6.022 × 10²³ mol⁻¹' },
+  { symbol: 'k_B', name: 'Boltzmann constant', value: '1.381 × 10⁻²³ J/K' },
+  { symbol: 'ε₀', name: 'Permittivity of free space', value: '8.854 × 10⁻¹² F/m' },
+  { symbol: 'μ₀', name: 'Permeability of free space', value: '4π × 10⁻⁷ T·m/A' }
+];
+
+export const PhysicsTools: React.FC<PhysicsToolsProps> = ({ compact = false }) => {
   const { t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'formulas' | 'calculator' | 'converter' | 'concepts'>('formulas');
+  const [activeTab, setActiveTab] = useState<'formulas' | 'calculator' | 'converter' | 'constants' | 'concepts'>('formulas');
 
   // Formula Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -187,13 +204,23 @@ export const PhysicsTools: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('constants')}
+          className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+            activeTab === 'constants' ? 'bg-[#FF9933] text-black shadow-sm' : 'bg-neutral-100 text-neutral-600 hover:text-black'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          {t('ধ্রুবক তালিকা (Constants)', 'Constants')}
+        </button>
+
+        <button
           onClick={() => setActiveTab('concepts')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+          className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
             activeTab === 'concepts' ? 'bg-[#FF9933] text-black shadow-sm' : 'bg-neutral-100 text-neutral-600 hover:text-black'
           }`}
         >
           <Zap className="w-3.5 h-3.5" />
-          {t('কনসেপ্ট লাইব্রেরি ও রিভিশন', 'Concept Library & Revision')}
+          {t('কনসেপ্ট, চিত্র ও রিভিশন', 'Concepts & Diagrams')}
         </button>
       </div>
 
@@ -764,37 +791,112 @@ export const PhysicsTools: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 4: CONCEPT LIBRARY */}
-      {activeTab === 'concepts' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white p-5 rounded-2xl border border-neutral-200 shadow-xs space-y-2">
-            <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
-              চলতড়িৎ (Current Electricity)
-            </span>
-            <h4 className="text-base font-bold text-neutral-900">
-              {t('রোধের ওপর তাপমাত্রার প্রভাব', 'Effect of Temperature on Resistance')}
+      {/* Tab 4: IMPORTANT CONSTANTS */}
+      {activeTab === 'constants' && (
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-neutral-200 space-y-3">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-bold text-neutral-900">
+              {t('গুরুত্বপূর্ণ ভৌত ধ্রুবকসমূহ (Important Physics Constants)', 'Fundamental Physics Constants')}
             </h4>
-            <p className="text-xs text-neutral-600 leading-relaxed">
-              {t(
-                'বিশুদ্ধ ধাতব পরিবাহীর তাপমাত্রা বৃদ্ধি করলে মুক্ত ইলেকট্রনগুলির সাথে ধাতব পরমাণুগুলির সংঘর্ষের হার বৃদ্ধি পায়, ফলে রোধ বৃদ্ধি পায়। তবে অর্ধপরিবাহী (যেমন সিলিকন, জার্মেনিয়াম) ক্ষেত্রে তাপমাত্রা বাড়লে রোধ হ্রাস পায়।',
-                'In pure metallic conductors, increasing temperature increases the rate of collision of free electrons with lattice ions, thereby increasing resistance. In semiconductors, resistance decreases with temperature.'
-              )}
-            </p>
+            <span className="text-[11px] font-mono text-neutral-500">SI Units</span>
+          </div>
+          <div className={`grid grid-cols-1 ${compact ? '' : 'md:grid-cols-2'} gap-2.5`}>
+            {PHYSICS_CONSTANTS.map(c => (
+              <div
+                key={c.symbol}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200"
+              >
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-lg bg-[#111111] text-[#FF9933] font-mono font-black text-xs flex items-center justify-center shrink-0">
+                    {c.symbol}
+                  </span>
+                  <span className="text-xs font-semibold text-neutral-800 truncate">{c.name}</span>
+                </div>
+                <span className="text-xs font-mono font-bold text-neutral-900 tabular-nums shrink-0">{c.value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: CONCEPT LIBRARY, DIAGRAMS & QUICK REVISION */}
+      {activeTab === 'concepts' && (
+        <div className="space-y-4">
+          <div className={`grid grid-cols-1 ${compact ? '' : 'md:grid-cols-2'} gap-4`}>
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200 shadow-xs space-y-2">
+              <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider">
+                {t('চলতড়িৎ (Current Electricity)', 'Current Electricity')}
+              </span>
+              <h4 className="text-sm sm:text-base font-bold text-neutral-900">
+                {t('রোধের ওপর তাপমাত্রার প্রভাব', 'Effect of Temperature on Resistance')}
+              </h4>
+              <p className="text-xs text-neutral-600 leading-relaxed">
+                {t(
+                  'বিশুদ্ধ ধাতব পরিবাহীর তাপমাত্রা বৃদ্ধি করলে মুক্ত ইলেকট্রনগুলির সাথে ধাতব পরমাণুগুলির সংঘর্ষের হার বৃদ্ধি পায়, ফলে রোধ বৃদ্ধি পায়। তবে অর্ধপরিবাহী (যেমন সিলিকন, জার্মেনিয়াম) ক্ষেত্রে তাপমাত্রা বাড়লে রোধ হ্রাস পায়।',
+                  'In pure metallic conductors, rising temperature increases lattice ion collisions, raising resistance (R_t = R_0(1 + αΔT)). In semiconductors, carrier density surges so resistance falls.'
+                )}
+              </p>
+              {/* Crisp Ohm's Circuit Schematic SVG */}
+              <svg viewBox="0 0 320 96" className="w-full h-24 bg-neutral-950 rounded-xl p-2 mt-2" role="img" aria-label="Series circuit with battery, resistor, and ammeter">
+                <line x1="30" y1="20" x2="290" y2="20" stroke="#737373" strokeWidth="2" />
+                <line x1="290" y1="20" x2="290" y2="76" stroke="#737373" strokeWidth="2" />
+                <line x1="30" y1="76" x2="290" y2="76" stroke="#737373" strokeWidth="2" />
+                <line x1="30" y1="20" x2="30" y2="76" stroke="#737373" strokeWidth="2" />
+                <rect x="115" y="10" width="90" height="20" rx="4" fill="#111111" stroke="#FF9933" strokeWidth="2" />
+                <text x="160" y="24" textAnchor="middle" fill="#FF9933" fontSize="11" fontFamily="monospace" fontWeight="bold">R (Ohm)</text>
+                <circle cx="80" cy="76" r="11" fill="#111111" stroke="#34d399" strokeWidth="2" />
+                <text x="80" y="80" textAnchor="middle" fill="#34d399" fontSize="10" fontFamily="monospace" fontWeight="bold">A</text>
+                <rect x="200" y="66" width="46" height="20" rx="4" fill="#111111" stroke="#ffffff" strokeWidth="1.5" />
+                <text x="223" y="80" textAnchor="middle" fill="#ffffff" fontSize="10" fontFamily="monospace">V = IR</text>
+              </svg>
+            </div>
+
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200 shadow-xs space-y-2">
+              <span className="text-[11px] font-bold text-[#FF9933] uppercase tracking-wider">
+                {t('আলোকবিজ্ঞান (Optics)', 'Optics & Ray Diagram')}
+              </span>
+              <h4 className="text-sm sm:text-base font-bold text-neutral-900">
+                {t('মরুভূমির মরীচিকা ও উত্তল লেন্সের রশ্মিচিত্র', 'Convex Lens Refraction & Total Internal Reflection')}
+              </h4>
+              <p className="text-xs text-neutral-600 leading-relaxed">
+                {t(
+                  'আপতন কোণ সংকট কোণ অপেক্ষা বড় হলে আলোক রশ্মি ঘন মাধ্যম থেকেই প্রতিফলিত হয় (অভ্যন্তরীণ পূর্ণ প্রতিফলন)। উত্তল লেন্সের প্রধান অক্ষের সমান্তরাল রশ্মি প্রতিসরণের পর ফোকাস বিন্দু (F) দিয়ে যায়।',
+                  'Parallel rays incident on a converging convex lens refract through focal point F₂ (1/v − 1/u = 1/f). Rays from dense to rarer medium beyond critical angle undergo total internal reflection.'
+                )}
+              </p>
+              {/* Convex Lens Ray Diagram SVG */}
+              <svg viewBox="0 0 320 96" className="w-full h-24 bg-neutral-950 rounded-xl p-2 mt-2" role="img" aria-label="Convex lens ray diagram focusing parallel rays at focal point F">
+                <line x1="15" y1="48" x2="305" y2="48" stroke="#525252" strokeWidth="1.5" strokeDasharray="4 3" />
+                <ellipse cx="160" cy="48" rx="9" ry="38" fill="#FF9933" fillOpacity="0.22" stroke="#FF9933" strokeWidth="2" />
+                <line x1="30" y1="24" x2="160" y2="24" stroke="#38bdf8" strokeWidth="2" />
+                <line x1="160" y1="24" x2="255" y2="48" stroke="#38bdf8" strokeWidth="2" />
+                <line x1="30" y1="72" x2="160" y2="72" stroke="#38bdf8" strokeWidth="2" />
+                <line x1="160" y1="72" x2="255" y2="48" stroke="#38bdf8" strokeWidth="2" />
+                <circle cx="255" cy="48" r="4" fill="#FF9933" />
+                <text x="255" y="66" textAnchor="middle" fill="#FF9933" fontSize="11" fontFamily="monospace" fontWeight="bold">F₂</text>
+              </svg>
+            </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-neutral-200 shadow-xs space-y-2">
-            <span className="text-[11px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded">
-              আলোকবিজ্ঞান (Optics)
-            </span>
-            <h4 className="text-base font-bold text-neutral-900">
-              {t('মরুভূমির মরীচিকা ও অভ্যন্তরীণ পূর্ণ প্রতিফলন', 'Mirage and Total Internal Reflection')}
+          {/* Quick Revision Cards */}
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200 space-y-2.5">
+            <h4 className="text-sm font-bold text-neutral-900">
+              {t('পরীক্ষার পূর্ব মুহূর্তের কুইক রিভিশন', 'Quick Revision High-Yield Notes')}
             </h4>
-            <p className="text-xs text-neutral-600 leading-relaxed">
-              {t(
-                'মরুভূমির বালুকা রাশি তীব্র রোদে উত্তপ্ত হয়ে লাগোয়া বাতাসের স্তরকে লঘু করে দেয়। উপর থেকে নিচে নামার সময় আলো ঘন থেকে লঘু মাধ্যমে প্রতিসৃত হয়। আপতন কোণ সংকট কোণ অপেক্ষা বড় হলে অভ্যন্তরীণ পূর্ণ প্রতিফলন ঘটে এবং পথিকের কাছে জলের ভ্রম তৈরি হয়।',
-                'Hot desert sand warms the bottom atmospheric layer making it optically rarer. Light traveling downward bends away from the normal until angle of incidence exceeds critical angle, undergoing total internal reflection.'
-              )}
-            </p>
+            <div className={`grid grid-cols-1 ${compact ? '' : 'sm:grid-cols-3'} gap-2.5 text-xs`}>
+              <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+                <p className="font-bold text-neutral-900">Kinematics Trajectory</p>
+                <p className="text-neutral-600 mt-1 font-mono text-[11px]">R = u² sin(2θ)/g · H = u² sin²θ/(2g)</p>
+              </div>
+              <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+                <p className="font-bold text-neutral-900">Equivalent Resistance</p>
+                <p className="text-neutral-600 mt-1 font-mono text-[11px]">Series: R₁+R₂ · Parallel: R₁R₂/(R₁+R₂)</p>
+              </div>
+              <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+                <p className="font-bold text-neutral-900">Sign Convention (Lens)</p>
+                <p className="text-neutral-600 mt-1 font-mono text-[11px]">Convex f &gt; 0 · Concave f &lt; 0 · P = 100/f(cm) D</p>
+              </div>
+            </div>
           </div>
         </div>
       )}

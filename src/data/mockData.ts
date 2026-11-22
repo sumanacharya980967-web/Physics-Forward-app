@@ -33,6 +33,7 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Physics preparation for Class 9 students. Structured curriculum covering complete Class 9 Physics syllabus, fundamental concepts, numerical problem solving, recorded video library, live doubt sessions, handwritten notes, homework assignments, chapter-wise tests, and final exam preparation.',
     descriptionBn: 'নবম শ্রেণীর শিক্ষার্থীদের জন্য সুবিন্যস্ত পদার্থবিজ্ঞান পাঠক্রম। পরিমাপ, বল ও গতি, কার্য-ক্ষমতা-শক্তি, শব্দ, পদার্থের গঠন ও ধর্ম, হোমওয়ার্ক অ্যাসাইনমেন্ট, লাইভ ডাউট ক্লাস ও চ্যাপ্টার টেস্ট।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'school',
     active: true,
     archived: false,
@@ -105,6 +106,7 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Comprehensive Board curriculum with complete conceptual coverage, numerical problem solving, 10 years solved board papers, live doubt classes, formula sheets, and chapterwise mock exams for Class 10 students.',
     descriptionBn: 'দশম শ্রেণীর সম্পূর্ণ ভৌতবিজ্ঞান সিলেবাস—পরিবেশের ভাবনা, গ্যাসের আচরণ, আলো, চলতড়িৎ, পরমাণুর নিউক্লিয়াস, পদার্থ ও রাসায়নিক গণনা। বিগত ১০ বছরের প্রশ্ন সমাধান ও বোর্ড মক টেস্ট।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'school',
     active: true,
     archived: false,
@@ -165,6 +167,7 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Calculus-based physics, vectors, kinematics, Newton’s laws, work-energy, rotational dynamics, thermodynamics, fluid mechanics, and oscillations for Class 11 Higher Secondary students.',
     descriptionBn: 'উচ্চমাধ্যমিক একাদশ শ্রেণীর গতিবিদ্যা, ভেক্টর, নিউটনের গতিসূত্র, তাপগতিবিদ্যা, সান্দ্রতা ও তরঙ্গের পুঙ্খানুপুঙ্খ বিশ্লেষণ। বোর্ড ও জয়েন্ট এন্ট্রান্সের ভিত্তি মজবুত করার পাঠক্রম।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'school',
     active: true,
     archived: false,
@@ -223,6 +226,7 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Electrodynamics, magnetism, alternating current, optics, wave physics, and modern physics for Class 12 board examinations with rigorous answer-writing guidance.',
     descriptionBn: 'স্থিরতড়িৎ, চুম্বকত্ব, পরিবর্তী প্রবাহ, আলোকবিজ্ঞান এবং আধুনিক পদার্থবিজ্ঞানের পূর্ণাঙ্গ প্রস্তুতি। ৫ নম্বরের বর্ণনামূলক ও নিউমেরিক্যাল প্রশ্নের নিখুঁত প্রস্তুতি।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'school',
     active: true,
     archived: false,
@@ -279,6 +283,7 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Physics preparation for NEET students. Concept-building classes, problem-solving sessions, live classes, recorded classes, study materials, chapter-wise practice, mock tests, previous-year questions (PYQs), and performance tracking.',
     descriptionBn: 'নিট মেডিকেল শিক্ষার্থীদের জন্য বিশেষ পদার্থবিজ্ঞান পাঠক্রম। এনসিইআরটি ভিত্তিক স্বচ্ছ ধারণা, দ্রুত নির্ভুল ক্যালকুলেশন, ফর্মুলা শিট ও বিগত ২০ বছরের নিট প্রশ্নের অধ্যায়ভিত্তিক সমাধান।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'competitive',
     active: true,
     archived: false,
@@ -355,6 +360,7 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Physics preparation for JEE Main students. Comprehensive coverage of the complete syllabus with concept classes, advanced numerical problem solving, live and recorded lectures, practice questions, previous-year questions (PYQs), mock tests, performance analysis, and handwritten study materials.',
     descriptionBn: 'জেইই মেইন পরীক্ষার্থীদের জন্য সম্পূর্ণ পদার্থবিজ্ঞান প্রস্তুতি। মেকানিক্স, ইলেকট্রোডাইনামিক্স, অপটিক্স, বিগত ১৫ বছরের প্রশ্ন সমাধান, লাইভ ও রেকর্ডেড ক্লাস, অনলাইন টেস্ট ও পারফরম্যান্স বিশ্লেষণ।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'competitive',
     active: true,
     archived: false,
@@ -424,6 +430,73 @@ export const INITIAL_PROGRAMS: Program[] = [
     ]
   },
   {
+    id: 'prog-wbjee',
+    code: 'wbjee',
+    name: 'WBJEE',
+    nameBn: 'ডব্লিউবিজেইই (WBJEE)',
+    tagline: 'Crack West Bengal Engineering Entrance with structured Physics, Mathematics & Chemistry.',
+    taglineBn: 'পদার্থবিজ্ঞান, গণিত ও রসায়নের নিখুঁত প্রস্তুতিতে WBJEE-তে শীর্ষ র‍্যাঙ্ক অর্জন করো।',
+    description: 'Comprehensive WBJEE Engineering Entrance preparation built on our dynamic multi-subject architecture covering Physics, Mathematics, and Chemistry. Includes structured courses, chapter-wise concepts, recorded & live classes, DPPs, PYQs, and timed mock examinations.',
+    descriptionBn: 'পশ্চিমবঙ্গ জয়েন্ট এন্ট্রান্স (WBJEE) পরীক্ষার্থীদের জন্য পদার্থবিজ্ঞান, গণিত ও রসায়নের পূর্ণাঙ্গ প্রস্তুতি। অধ্যায়ভিত্তিক কনসেপ্ট লেকচার, শর্টকাট নিউমেরিক্যাল, বিগত বছরের প্রশ্ন সমাধান এবং টাইমড মক টেস্ট।',
+    subject: 'Physics, Mathematics & Chemistry',
+    subjectIds: ['sub-phy', 'sub-math', 'sub-chem'],
+    category: 'competitive',
+    active: true,
+    archived: false,
+    order: 7,
+    badge: 'WB Engineering Entrance',
+    badgeBn: 'রাজ্য ইঞ্জিনিয়ারিং প্রবেশিকা',
+    accentColor: '#EF4444',
+    icon: 'Target',
+    imageUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=700&q=80',
+    bannerUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1200&q=80',
+    duration: '12 Months',
+    basePrice: 2499,
+    eligibility: 'WBJEE & Class 11-12 Science Aspirants',
+    eligibilityBn: 'WBJEE পরীক্ষার্থী ও একাদশ-দ্বাদশ বিজ্ঞান বিভাগের শিক্ষার্থীদের জন্য',
+    displayOnWebsite: true,
+    displayOnApp: true,
+    flowPath: 'WBJEE → Subject → Course → Chapter → Topic → Lesson → Assessment',
+    features: [
+      'Physics, Mathematics & Chemistry coverage',
+      'WBJEE Category 1, 2 & 3 question drills',
+      'Live concept & numerical classes',
+      'Full HD recorded lecture archive',
+      'Bilingual handwritten formula sheets',
+      'Previous 15 years WBJEE PYQs',
+      'Full-length timed WBJEE mock tests',
+      'Detailed rank & accuracy analytics'
+    ],
+    featuresBn: [
+      'পদার্থবিজ্ঞান, গণিত ও রসায়ন — তিন বিষয়ের সমন্বিত প্রস্তুতি',
+      'WBJEE ক্যাটাগরি ১, ২ ও ৩ প্যাটার্নের প্রশ্ন অনুশীলন',
+      'ইন্টারেক্টিভ লাইভ কনসেপ্ট ও নিউমেরিক্যাল ক্লাস',
+      'সম্পূর্ণ রেকর্ডেড লেকচার লাইব্রেরি',
+      'দ্বিভাষিক হ্যান্ডরিটেন নোটস ও ফর্মুলা শিট',
+      'বিগত ১৫ বছরের WBJEE প্রশ্ন সমাধান (PYQ)',
+      'পূর্ণাঙ্গ টাইমড মক টেস্ট সিরিজ',
+      'ব্যক্তিগত র‍্যাঙ্ক ও অ্যাকুরেসি অ্যানালিসিস'
+    ],
+    includedItems: [
+      'Physics, Maths & Chemistry Courses',
+      'Live Interactive Classes',
+      'Recorded Video Archive',
+      'WBJEE Pattern Mock Tests',
+      'Previous-Year Questions (PYQs)',
+      'Study Materials & Formula Sheets',
+      'Performance Analytics'
+    ],
+    includedItemsBn: [
+      'পদার্থ, গণিত ও রসায়ন কোর্স',
+      'লাইভ ইন্টারঅ্যাক্টিভ ক্লাস',
+      'রেকর্ডেড ভিডিও লাইব্রেরি',
+      'WBJEE মক টেস্ট সিরিজ',
+      'বিগত বছরের প্রশ্ন সমাধান',
+      'স্টাডি মেটেরিয়াল ও ফর্মুলা শিট',
+      'পারফরম্যান্স বিশ্লেষণ'
+    ]
+  },
+  {
     id: 'prog-foundation',
     code: 'foundation',
     name: 'Foundation',
@@ -433,10 +506,11 @@ export const INITIAL_PROGRAMS: Program[] = [
     description: 'Foundation-level Physics learning for students who want to develop strong Physics concepts before advanced competitive preparation. Basic Physics concepts, concept-building lessons, visual explanations, problem-solving, practice questions, recorded classes, live classes, study materials, chapter-wise tests, and progress reports.',
     descriptionBn: 'উন্নত প্রতিযোগিতামূলক ও বোর্ড পরীক্ষার পূর্বে পদার্থবিজ্ঞানের মৌলিক ভিত সুদৃঢ় করার বিশেষ পাঠক্রম। ভিজ্যুয়াল অ্যানিমেশন, চিন্তাভাবনার গভীরতা ও বাস্তব উদাহরণের মাধ্যমে পদার্থবিজ্ঞান শেখার সুযোগ।',
     subject: 'Physics',
+    subjectIds: ['sub-phy'],
     category: 'foundation',
     active: true,
     archived: false,
-    order: 7,
+    order: 8,
     badge: 'Pre-Competitive & Core',
     badgeBn: 'ফাউন্ডেশন পাঠক্রম',
     accentColor: '#3B82F6',
@@ -512,7 +586,17 @@ export const OFFICIAL_SOCIAL_CHANNELS: SocialChannel[] = [
     description: 'Watch comprehensive Physics video lessons, animated conceptual breakdowns, and numerical problem solving.',
     descriptionBn: 'সম্পূর্ণ পদার্থবিজ্ঞান ভিডিও লেকচার, অধ্যায়ভিত্তিক অ্যানিমেশন ও গাণিতিক সমস্যার বিশদ সমাধান।',
     enabled: true,
-    accentColor: '#FF0000'
+    accentColor: '#FF0000',
+    order: 1,
+    placements: {
+      website: true,
+      footer: true,
+      mobileApp: true,
+      aboutPage: true,
+      contactPage: true,
+      studentDashboard: true,
+      teacherPanel: true
+    }
   },
   {
     id: 'facebook',
@@ -524,7 +608,17 @@ export const OFFICIAL_SOCIAL_CHANNELS: SocialChannel[] = [
     description: 'Official announcements, student updates, educational posts, and community events.',
     descriptionBn: 'অফিসিয়াল ঘোষণা, ব্যাচ আপডেট, শিক্ষামূলক পোস্ট এবং ছাত্রছাত্রীদের সাফল্য।',
     enabled: true,
-    accentColor: '#1877F2'
+    accentColor: '#1877F2',
+    order: 2,
+    placements: {
+      website: true,
+      footer: true,
+      mobileApp: true,
+      aboutPage: true,
+      contactPage: true,
+      studentDashboard: true,
+      teacherPanel: true
+    }
   },
   {
     id: 'instagram',
@@ -536,7 +630,17 @@ export const OFFICIAL_SOCIAL_CHANNELS: SocialChannel[] = [
     description: 'Visual physics concepts, quick formula carousels, exam tips, and daily physics challenges.',
     descriptionBn: 'ভিজ্যুয়াল ফিজিক্স কনসেপ্ট, দ্রুত সূত্র রিভিশন রিলস এবং দৈনন্দিন কুইজ চ্যালেঞ্জ।',
     enabled: true,
-    accentColor: '#E4405F'
+    accentColor: '#E4405F',
+    order: 3,
+    placements: {
+      website: true,
+      footer: true,
+      mobileApp: true,
+      aboutPage: true,
+      contactPage: true,
+      studentDashboard: true,
+      teacherPanel: true
+    }
   },
   {
     id: 'telegram',
@@ -548,7 +652,17 @@ export const OFFICIAL_SOCIAL_CHANNELS: SocialChannel[] = [
     description: 'Instant PDF study notes, previous year question banks (PYQs), formulas, and exam alerts.',
     descriptionBn: 'ফ্রি স্টাডি নোটস পিডিএফ, বিগত বছরের প্রশ্নপত্র (PYQ), ফর্মুলা শিট এবং তাৎক্ষণিক নোটিফিকেশন।',
     enabled: true,
-    accentColor: '#229ED9'
+    accentColor: '#229ED9',
+    order: 4,
+    placements: {
+      website: true,
+      footer: true,
+      mobileApp: true,
+      aboutPage: true,
+      contactPage: true,
+      studentDashboard: true,
+      teacherPanel: true
+    }
   },
   {
     id: 'whatsapp_channel',
@@ -560,7 +674,17 @@ export const OFFICIAL_SOCIAL_CHANNELS: SocialChannel[] = [
     description: 'Direct broadcasts from Suman Sir, live class reminders, timetable changes, and priority notices.',
     descriptionBn: 'সরাসরি গুরুত্বপূর্ণ ক্লাসের রিমাইন্ডার, নোটিশ এবং সময়সূচীর তাৎক্ষণিক বার্তা।',
     enabled: true,
-    accentColor: '#25D366'
+    accentColor: '#25D366',
+    order: 5,
+    placements: {
+      website: true,
+      footer: true,
+      mobileApp: true,
+      aboutPage: true,
+      contactPage: true,
+      studentDashboard: true,
+      teacherPanel: true
+    }
   },
   {
     id: 'whatsapp_group',
@@ -572,7 +696,17 @@ export const OFFICIAL_SOCIAL_CHANNELS: SocialChannel[] = [
     description: 'Interactive peer community for student doubt clearance, academic discussions, and physics questions.',
     descriptionBn: 'শিক্ষার্থীদের সরাসরি ডাউট ক্লিয়ারিং, অ্যাকাডেমিক আলোচনা এবং গ্রুপ ডিসকাশন।',
     enabled: true,
-    accentColor: '#128C7E'
+    accentColor: '#128C7E',
+    order: 6,
+    placements: {
+      website: true,
+      footer: true,
+      mobileApp: true,
+      aboutPage: true,
+      contactPage: true,
+      studentDashboard: true,
+      teacherPanel: true
+    }
   }
 ];
 
@@ -689,7 +823,7 @@ export const INITIAL_SETTINGS: AppSettings = {
         answerBn: 'হ্যাঁ, যেকোনো অ্যান্ড্রয়েড বা আইওএস মোবাইল ব্রাউজারে সম্পূর্ণ রেসপন্সিভ এবং বিশেষ মোবাইল অ্যাপ মোড রয়েছে।'
       }
     ],
-    seoTitle: 'PHYSICS FORWARD — Best Physics Learning Platform for Class 9, 10, 11, 12, JEE & NEET',
+    seoTitle: 'PHYSICS FORWARD — Class 9, 10, 11, 12, NEET, JEE Mains, WBJEE & Foundation Learning Platform',
     metaDescription: 'Join PHYSICS FORWARD by Suman Acharya & Subrata Acharya in Contai, West Bengal. Concept-driven Physics classes, timed tests, and handwritten notes.',
     ogImageUrl: 'https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?auto=format&fit=crop&w=1200&q=80'
   },
@@ -786,7 +920,9 @@ export const INITIAL_SUBJECTS: Subject[] = [
     icon: 'Atom',
     description: 'Mechanics, Optics, Current Electricity, Heat, Magnetism, Modern Physics',
     descriptionBn: 'গতিবিদ্যা, আলোকবিজ্ঞান, চলতড়িৎ, তাপ, চুম্বকত্ব ও আধুনিক পদার্থবিদ্যা',
-    active: true
+    active: true,
+    archived: false,
+    order: 1
   },
   {
     id: 'sub-math',
@@ -796,7 +932,9 @@ export const INITIAL_SUBJECTS: Subject[] = [
     icon: 'Calculator',
     description: 'Algebra, Geometry, Trigonometry, Calculus & Coordinate Geometry',
     descriptionBn: 'বীজগণিত, জ্যামিতি, ত্রিকোণমিতি, কলনবিদ্যা ও স্থানাঙ্ক জ্যামিতি',
-    active: true
+    active: true,
+    archived: false,
+    order: 2
   },
   {
     id: 'sub-chem',
@@ -806,7 +944,9 @@ export const INITIAL_SUBJECTS: Subject[] = [
     icon: 'FlaskConical',
     description: 'Inorganic, Organic, Physical Chemistry & Laboratory Techniques',
     descriptionBn: 'অজৈব, জৈব, ভৌত রসায়ন ও রাসায়নিক গণনা',
-    active: true
+    active: true,
+    archived: false,
+    order: 3
   },
   {
     id: 'sub-bio',
@@ -814,9 +954,47 @@ export const INITIAL_SUBJECTS: Subject[] = [
     name: 'Biology / Life Science',
     nameBn: 'জীববিজ্ঞান / জীবনবিজ্ঞান',
     icon: 'Dna',
-    description: 'Cell Biology, Genetics, Physiology & Ecology',
+    description: 'Cell Biology, Genetics, Physiology & Ecology (Activate from Admin when ready)',
     descriptionBn: 'কোষবিদ্যা, বংশগতি, শারীরবিদ্যা ও বাস্তুবিদ্যা',
-    active: true
+    active: false,
+    archived: false,
+    order: 4
+  },
+  {
+    id: 'sub-bn',
+    code: 'BN',
+    name: 'Bengali',
+    nameBn: 'বাংলা',
+    icon: 'BookOpen',
+    description: 'Bengali literature, grammar and composition (Activate from Admin when ready)',
+    descriptionBn: 'বাংলা সাহিত্য, ব্যাকরণ ও প্রবন্ধ রচনা',
+    active: false,
+    archived: false,
+    order: 5
+  },
+  {
+    id: 'sub-en',
+    code: 'EN',
+    name: 'English',
+    nameBn: 'ইংরেজি',
+    icon: 'BookOpen',
+    description: 'English grammar, comprehension and writing skills (Activate from Admin when ready)',
+    descriptionBn: 'ইংরেজি ব্যাকরণ ও ভাষা দক্ষতা',
+    active: false,
+    archived: false,
+    order: 6
+  },
+  {
+    id: 'sub-cs',
+    code: 'CS',
+    name: 'Computer Science',
+    nameBn: 'কম্পিউটার সায়েন্স',
+    icon: 'BookOpen',
+    description: 'Programming fundamentals, data structures and logic (Activate from Admin when ready)',
+    descriptionBn: 'প্রোগ্রামিং ও কম্পিউটার বিজ্ঞান',
+    active: false,
+    archived: false,
+    order: 7
   }
 ];
 
@@ -827,6 +1005,9 @@ export const INITIAL_USERS: User[] = [
     email: 'suman.acharya.980967@outlook.com',
     phone: '8972263462',
     role: 'super_admin',
+    accountStatus: 'active',
+    emailVerified: true,
+    mfaEnabled: true,
     city: 'Contai, Purba Medinipur',
     school: 'Physics Forward Headquarters',
     active: true,
@@ -835,9 +1016,22 @@ export const INITIAL_USERS: User[] = [
     bio: 'Founder & Academic Director of PHYSICS FORWARD. Dedicated to simplifying competitive physics for students across West Bengal.',
     bioBn: 'ফিজিক্স ফরওয়ার্ডের প্রতিষ্ঠাতা ও অ্যাকাডেমিক ডিরেক্টর। দীর্ঘ ১০ বছরেরও বেশি সময় ধরে পদার্থবিজ্ঞানকে শিক্ষার্থীদের কাছে সহজ ও আনন্দময় করে তোলার ব্রতে নিবেদিত।',
     assignedSubjectNames: ['Physics', 'Competitive Physics', 'Mechanics'],
+    assignedBatchIds: ['batch-jee-2026', 'batch-neet-2026'],
     assignedBatchNames: ['JEE Mains Masterclass', 'NEET Physics Achievers'],
+    assignedCourseIds: ['course-jee-mains', 'course-neet'],
     assignedCourseNames: ['JEE Mains Physics Masterclass 2026', 'NEET Physics Booster 2026'],
-    permissions: ['all_access', 'content_manage', 'financial_reports', 'student_database', 'system_settings'],
+    permissions: [
+      'all_access',
+      'security_config',
+      'content_manage',
+      'academic_structure',
+      'financial_reports',
+      'refund_orders',
+      'student_database',
+      'system_settings',
+      'cms_publish',
+      'support_enquiries'
+    ],
     teachingSchedule: 'Monday, Wednesday, Friday: 6:00 PM - 8:30 PM',
     enrolledProgramIds: ['prog-jee-mains', 'prog-neet', 'prog-foundation', 'prog-class-9'],
     enrolledCourseIds: ['course-jee-mains', 'course-neet', 'course-foundation', 'course-class-9'],
@@ -849,6 +1043,8 @@ export const INITIAL_USERS: User[] = [
     email: 'subrata.sir@physicsforward.in',
     phone: '8972263462',
     role: 'teacher',
+    accountStatus: 'active',
+    emailVerified: true,
     city: 'Contai',
     school: 'Contai High School (Ex-Senior Faculty)',
     active: true,
@@ -857,9 +1053,21 @@ export const INITIAL_USERS: User[] = [
     bio: 'Renowned physics faculty in Contai region with over two decades of mentorship in WBBSE, WBCHSE and entrance examinations.',
     bioBn: 'কাঁথি অঞ্চলের স্বনামধন্য পদার্থবিজ্ঞান শিক্ষক। ২৫ বছরেরও বেশি সময় ধরে হাজার হাজার শিক্ষার্থীকে মাধ্যমিক ও উচ্চমাধ্যমিকে শীর্ষস্থান অর্জনে সহায়তা করেছেন।',
     assignedSubjectNames: ['Physical Science', 'Higher Secondary Physics', 'Electrodynamics'],
-    assignedBatchNames: ['Madhyamik 2026 Toppers Batch', 'Class 11 Science Core Batch'],
+    assignedBatchIds: ['batch-madhyamik-2026', 'batch-hs-11-core'],
+    assignedBatchNames: ['Madhyamik 2026 Physics Batch', 'Class 11 HS Core Physics Batch'],
+    assignedCourseIds: ['course-10-madhyamik', 'course-11-core'],
     assignedCourseNames: ['Class 10 Madhyamik Physical Science', 'Class 11 Physics Fundamentals'],
-    permissions: ['course_manage', 'live_classes', 'grading', 'doubts_reply'],
+    permissions: [
+      'view_assigned_batches',
+      'manage_authorized_lessons',
+      'upload_authorized_materials',
+      'manage_assigned_live_classes',
+      'view_permitted_student_performance',
+      'course_manage',
+      'live_classes',
+      'grading',
+      'doubts_reply'
+    ],
     teachingSchedule: 'Tuesday, Thursday, Saturday: 5:00 PM - 7:30 PM',
     enrolledCourseIds: [],
     createdAt: '2025-01-10T00:00:00Z'
@@ -870,6 +1078,8 @@ export const INITIAL_USERS: User[] = [
     email: 'rahul.das@physicsforward.in',
     phone: '9876543210',
     role: 'student',
+    accountStatus: 'active',
+    emailVerified: true,
     boardId: 'board-wbbse',
     mediumId: 'med-bn',
     classId: 'class-10',
@@ -892,6 +1102,8 @@ export const INITIAL_USERS: User[] = [
     email: 'priya.m@physicsforward.in',
     phone: '9832145678',
     role: 'student',
+    accountStatus: 'active',
+    emailVerified: true,
     boardId: 'board-wbchse',
     mediumId: 'med-bn',
     classId: 'class-11',
@@ -901,7 +1113,7 @@ export const INITIAL_USERS: User[] = [
     currentBatchId: 'batch-hs-11-core',
     currentBatchName: 'Class 11 HS Core Physics Batch',
     enrolledProgramIds: ['prog-jee-mains'],
-    enrolledCourseIds: ['course-jee-mains'],
+    enrolledCourseIds: ['course-jee-mains', 'course-11-core'],
     active: true,
     attendanceRate: 88,
     examAttemptsCount: 9,
@@ -914,6 +1126,8 @@ export const INITIAL_USERS: User[] = [
     email: 'sourav.roy@physicsforward.in',
     phone: '9434891234',
     role: 'student',
+    accountStatus: 'active',
+    emailVerified: true,
     boardId: 'board-wbchse',
     mediumId: 'med-bn',
     classId: 'class-12',
@@ -929,6 +1143,81 @@ export const INITIAL_USERS: User[] = [
     examAttemptsCount: 15,
     lastActive: 'Today at 7:30 AM',
     createdAt: '2025-01-20T11:00:00Z'
+  },
+  {
+    id: 'user-admin-platform',
+    name: 'Anirban Chatterjee',
+    email: 'admin@physicsforward.in',
+    phone: '9800001001',
+    role: 'admin',
+    accountStatus: 'active',
+    emailVerified: true,
+    mfaEnabled: true,
+    city: 'Contai',
+    active: true,
+    permissions: ['content_manage', 'academic_structure', 'student_database', 'cms_publish'],
+    enrolledCourseIds: [],
+    createdAt: '2025-01-12T09:00:00Z'
+  },
+  {
+    id: 'user-admin-academic',
+    name: 'Dr. Debashis Jana',
+    email: 'academic@physicsforward.in',
+    phone: '9800001002',
+    role: 'academic_admin',
+    accountStatus: 'active',
+    emailVerified: true,
+    mfaEnabled: true,
+    city: 'Contai',
+    active: true,
+    permissions: ['content_manage', 'academic_structure', 'student_database'],
+    enrolledCourseIds: [],
+    createdAt: '2025-01-12T09:10:00Z'
+  },
+  {
+    id: 'user-admin-finance',
+    name: 'Rupsa Sen',
+    email: 'finance@physicsforward.in',
+    phone: '9800001003',
+    role: 'finance_admin',
+    accountStatus: 'active',
+    emailVerified: true,
+    mfaEnabled: true,
+    city: 'Contai',
+    active: true,
+    permissions: ['financial_reports', 'refund_orders'],
+    enrolledCourseIds: [],
+    createdAt: '2025-01-12T09:20:00Z'
+  },
+  {
+    id: 'user-admin-content',
+    name: 'Moumita Maity',
+    email: 'content@physicsforward.in',
+    phone: '9800001004',
+    role: 'content_manager',
+    accountStatus: 'active',
+    emailVerified: true,
+    mfaEnabled: true,
+    city: 'Contai',
+    active: true,
+    permissions: ['content_manage', 'academic_structure', 'cms_publish'],
+    enrolledCourseIds: [],
+    createdAt: '2025-01-12T09:30:00Z'
+  },
+  {
+    id: 'user-admin-support',
+    name: 'Arnab Bera',
+    email: 'support@physicsforward.in',
+    phone: '9800001005',
+    role: 'support_staff',
+    accountStatus: 'active',
+    emailVerified: true,
+    mfaEnabled: true,
+    city: 'Contai',
+    active: true,
+    permissions: ['student_database', 'support_enquiries'],
+    enrolledCourseIds: [],
+    createdAt: '2025-01-12T09:40:00Z'
   }
 ];
 
@@ -1079,9 +1368,183 @@ export const INITIAL_COURSES: Course[] = [
     ]
   },
   {
+    id: 'course-wbjee-physics',
+    programId: 'prog-wbjee',
+    order: 7,
+    status: 'published',
+    archived: false,
+    displayOnWebsite: true,
+    displayOnApp: true,
+    enrollmentOpen: true,
+    assignedTeacherId: 'user-teacher-subrata',
+    title: 'WBJEE Physics Complete Concept & Problem Course',
+    titleBn: 'ডব্লিউবিজেইই পদার্থবিজ্ঞান সম্পূর্ণ কনসেপ্ট ও সমস্যা সমাধান কোর্স',
+    description: 'Targeted WBJEE Physics course covering Mechanics, Electrostatics, Current Electricity, Optics & Modern Physics with Category 1-3 numericals.',
+    descriptionBn: 'WBJEE পরীক্ষার উপযোগী পদার্থবিজ্ঞানের মেকানিক্স, তড়িৎ, আলোকবিজ্ঞান ও আধুনিক পদার্থবিদ্যার সম্পূর্ণ প্রস্তুতি ও ক্যাটাগরি ১-৩ প্রশ্ন অনুশীলন।',
+    subjectId: 'sub-phy',
+    subject: 'Physics',
+    boardId: 'board-wbchse',
+    classId: 'class-wbjee',
+    mediumId: 'med-bn',
+    price: 1299,
+    originalPrice: 2499,
+    isFree: false,
+    banner: 'https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?auto=format&fit=crop&w=800&q=80',
+    duration: '12 Months',
+    totalLessons: 95,
+    rating: 4.97,
+    facultyName: 'Subrata Acharya, M.Sc.',
+    facultyDesignation: 'Senior Physics Faculty, Physics Forward',
+    facultyImage: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+    published: true,
+    featured: true,
+    featuresBn: [
+      'WBJEE পদার্থবিজ্ঞানের সম্পূর্ণ সিলেবাস ও শর্টকাট টেকনিক',
+      'ক্যাটাগরি ১, ২ ও ৩ মাল্টি-কনসেপ্ট প্রশ্ন অনুশীলন',
+      'বিগত ১৫ বছরের WBJEE ফিজিক্স প্রশ্ন সমাধান',
+      'অধ্যায়ভিত্তিক মক টেস্ট ও ফর্মুলা বুকলেট'
+    ],
+    syllabus: [
+      {
+        id: 'chap-wbjee-phy-1',
+        title: 'Rotational Dynamics & Center of Mass',
+        titleBn: 'ঘূর্ণন গতিবিদ্যা ও ভরকেন্দ্র',
+        order: 1,
+        lessons: [
+          { id: 'les-wbjee-phy-1', title: 'Moment of Inertia & Torque Theorems', titleBn: 'জড়তা ভ্রামক ও টর্ক সংক্রান্ত অঙ্ক', duration: '52 min', isFreePreview: true, hasNotes: true },
+          { id: 'les-wbjee-phy-2', title: 'Rolling Motion on Inclined Planes', titleBn: 'নততলে ঘূর্ণন ও পিছলানো গতি', duration: '55 min', isFreePreview: false, hasNotes: true }
+        ]
+      },
+      {
+        id: 'chap-wbjee-phy-2',
+        title: 'Electrostatics, Capacitors & Current Circuits',
+        titleBn: 'স্থিরতড়িৎ, ধারক ও চলতড়িৎ বর্তনী',
+        order: 2,
+        lessons: [
+          { id: 'les-wbjee-phy-3', title: "Gauss's Law & RC Circuit Shortcuts", titleBn: 'গাউসের উপপাদ্য ও আর-সি বর্তনীর দ্রুত সমাধান', duration: '54 min', isFreePreview: true, hasNotes: true }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'course-wbjee-math',
+    programId: 'prog-wbjee',
+    order: 8,
+    status: 'published',
+    archived: false,
+    displayOnWebsite: true,
+    displayOnApp: true,
+    enrollmentOpen: true,
+    assignedTeacherId: 'user-suman',
+    title: 'WBJEE Mathematics High-Weightage Mastery Course',
+    titleBn: 'ডব্লিউবিজেইই গণিত (100 Marks Paper) মাস্টারি কোর্স',
+    description: 'High-yield Calculus, Coordinate Geometry, Algebra, Matrices & Vectors structured for WBJEE Paper-I (100 Marks) speed and accuracy.',
+    descriptionBn: 'WBJEE প্রথম পত্রের ১০০ নম্বরের গণিত পরীক্ষার জন্য ক্যালকুলাস, স্থানাঙ্ক জ্যামিতি, ভেক্টর ও বীজগণিতের বিশেষ কৌশল ও দ্রুত সমাধান পদ্ধতি।',
+    subjectId: 'sub-math',
+    subject: 'Mathematics',
+    boardId: 'board-wbchse',
+    classId: 'class-wbjee',
+    mediumId: 'med-bn',
+    price: 1299,
+    originalPrice: 2499,
+    isFree: false,
+    banner: 'https://images.unsplash.com/photo-1509228468518-180dd4864904?auto=format&fit=crop&w=800&q=80',
+    duration: '12 Months',
+    totalLessons: 110,
+    rating: 4.95,
+    facultyName: 'Suman Acharya',
+    facultyDesignation: 'Academic Director, Physics Forward',
+    facultyImage: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+    published: true,
+    featured: true,
+    featuresBn: [
+      'ক্যালকুলাস ও স্থানাঙ্ক জ্যামিতির ১০০% কভারেজ',
+      'অবজেক্টিভ অপশন এলিমিনেশন ও গ্রাফিক্যাল ট্রিকস',
+      'WBJEE গণিত বিগত ১৫ বছরের প্রশ্ন সমাধান'
+    ],
+    syllabus: [
+      {
+        id: 'chap-wbjee-math-1',
+        title: 'Differential & Integral Calculus',
+        titleBn: 'অবকলন ও সমাকলন কলনবিদ্যা',
+        order: 1,
+        lessons: [
+          { id: 'les-wbjee-math-1', title: 'Limits, Continuity & L-Hopital Shortcuts', titleBn: 'সীমা, সন্ততা ও দ্রুত সমাধান কৌশল', duration: '50 min', isFreePreview: true, hasNotes: true },
+          { id: 'les-wbjee-math-2', title: 'Definite Integration King Property Drills', titleBn: 'নির্দিষ্ট সমাকলনের বিশেষ ধর্মাবলী', duration: '58 min', isFreePreview: false, hasNotes: true }
+        ]
+      },
+      {
+        id: 'chap-wbjee-math-2',
+        title: 'Coordinate Geometry & Conic Sections',
+        titleBn: 'স্থানাঙ্ক জ্যামিতি ও কণিক সমূহ',
+        order: 2,
+        lessons: [
+          { id: 'les-wbjee-math-3', title: 'Parabola, Ellipse & Hyperbola Tangents', titleBn: 'অধিবৃত্ত, উপবৃত্ত ও পরাবৃত্তের স্পর্শক', duration: '52 min', isFreePreview: false, hasNotes: true }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'course-wbjee-chem',
+    programId: 'prog-wbjee',
+    order: 9,
+    status: 'published',
+    archived: false,
+    displayOnWebsite: true,
+    displayOnApp: true,
+    enrollmentOpen: true,
+    assignedTeacherId: 'user-suman',
+    title: 'WBJEE Chemistry Organic, Physical & Inorganic Course',
+    titleBn: 'ডব্লিউবিজেইই রসায়ন — ভৌত, অজৈব ও জৈব রসায়ন কোর্স',
+    description: 'Complete WBJEE Chemistry preparation focusing on reaction mechanisms, chemical equilibrium, electrochemistry, and periodic trends.',
+    descriptionBn: 'WBJEE রসায়নের জৈব বিক্রিয়া কৌশল, রাসায়নিক সাম্যাবস্থা, তড়িৎরসায়ন এবং অজৈব রসায়নের নির্ভুল ও দ্রুত উত্তর নির্বাচনের প্রস্তুতি।',
+    subjectId: 'sub-chem',
+    subject: 'Chemistry',
+    boardId: 'board-wbchse',
+    classId: 'class-wbjee',
+    mediumId: 'med-bn',
+    price: 1199,
+    originalPrice: 2299,
+    isFree: false,
+    banner: 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=800&q=80',
+    duration: '12 Months',
+    totalLessons: 85,
+    rating: 4.94,
+    facultyName: 'Suman Acharya',
+    facultyDesignation: 'Academic Director, Physics Forward',
+    facultyImage: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+    published: true,
+    featured: false,
+    featuresBn: [
+      'জৈব রসায়নের মেকানিজম ও নামকৃত বিক্রিয়া (Named Reactions)',
+      'ভৌত রসায়নের গাণিতিক সমস্যার সহজ সমাধান',
+      'অজৈব রসায়নের ব্লক কেমিস্ট্রি চার্ট ও পিওয়াইকিউ'
+    ],
+    syllabus: [
+      {
+        id: 'chap-wbjee-chem-1',
+        title: 'Chemical Thermodynamics & Electrochemistry',
+        titleBn: 'রাসায়নিক তাপগতিবিদ্যা ও তড়িৎরসায়ন',
+        order: 1,
+        lessons: [
+          { id: 'les-wbjee-chem-1', title: 'Nernst Equation & Conductance Calculations', titleBn: 'নার্নস্ট সমীকরণ ও পরিবাহিতা গণনা', duration: '48 min', isFreePreview: true, hasNotes: true }
+        ]
+      },
+      {
+        id: 'chap-wbjee-chem-2',
+        title: 'Organic Reaction Mechanisms (GOC & Carbonyls)',
+        titleBn: 'জৈব বিক্রিয়ার কৌশল ও কার্বনিল যৌগ',
+        order: 2,
+        lessons: [
+          { id: 'les-wbjee-chem-2', title: 'SN1/SN2/E1/E2 & Aldol Condensation Traps', titleBn: 'প্রতিস্থাপন ও অ্যালডল ঘনীভবন বিক্রিয়া', duration: '50 min', isFreePreview: false, hasNotes: true }
+        ]
+      }
+    ]
+  },
+  {
     id: 'course-foundation',
     programId: 'prog-foundation',
-    order: 7,
+    order: 10,
     status: 'published',
     archived: false,
     displayOnWebsite: true,
@@ -1393,60 +1856,15 @@ export const INITIAL_COURSES: Course[] = [
 
 export const INITIAL_BATCHES: Batch[] = [
   {
-    id: 'batch-jee-2026',
-    programId: 'prog-jee-mains',
-    name: 'JEE Mains Physics Apex Batch 2026',
-    nameBn: 'জেইই মেইনস ফিজিক্স অ্যাপেক্স ব্যাচ ২০২৬',
-    courseId: 'course-jee-mains',
-    teacherId: 'user-teacher-subrata',
-    teacherName: 'Subrata Acharya, M.Sc.',
-    startDate: '2025-04-01',
-    endDate: '2026-03-31',
-    schedule: 'Mon, Wed, Fri (7:00 PM - 8:30 PM)',
-    scheduleBn: 'সোম, বুধ ও শুক্র (সন্ধ্যা ৭:০০ - ৮:৩০)',
-    capacity: 120,
-    enrolledCount: 88,
-    status: 'ongoing'
-  },
-  {
-    id: 'batch-neet-2026',
-    programId: 'prog-neet',
-    name: 'NEET Physics Caduceus Batch 2026',
-    nameBn: 'নিট ফিজিক্স ক্যাডুসিয়াস ব্যাচ ২০২৬',
-    courseId: 'course-neet',
-    teacherId: 'user-teacher-subrata',
-    teacherName: 'Subrata Acharya, M.Sc.',
-    startDate: '2025-04-15',
-    endDate: '2026-04-30',
-    schedule: 'Tue, Thu, Sat (7:30 PM - 9:00 PM)',
-    scheduleBn: 'মঙ্গল, বৃহস্পতি ও শনি (সন্ধ্যা ৭:৩০ - ৯:০০)',
-    capacity: 150,
-    enrolledCount: 104,
-    status: 'ongoing'
-  },
-  {
-    id: 'batch-foundation-2026',
-    programId: 'prog-foundation',
-    name: 'Physics Concept Foundation Batch 2026',
-    nameBn: 'ফিজিক্স কনসেপ্ট ফাউন্ডেশন ব্যাচ ২০২৬',
-    courseId: 'course-foundation',
-    teacherId: 'user-teacher-subrata',
-    teacherName: 'Subrata Acharya, M.Sc.',
-    startDate: '2025-05-01',
-    endDate: '2026-03-15',
-    schedule: 'Wed, Sat (5:30 PM - 7:00 PM)',
-    scheduleBn: 'বুধ ও শনি (বিকেল ৫:৩০ - ৭:০০)',
-    capacity: 100,
-    enrolledCount: 72,
-    status: 'ongoing'
-  },
-  {
     id: 'batch-class9-2026',
     programId: 'prog-class-9',
+    subjectIds: ['sub-phy'],
     name: 'Class 9 Physics Pioneer Batch 2026',
     nameBn: 'নবম শ্রেণী পদার্থবিজ্ঞান পাইওনিয়ার ব্যাচ ২০২৬',
     courseId: 'course-class-9',
+    courseIds: ['course-class-9'],
     teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
     teacherName: 'Subrata Acharya, M.Sc.',
     startDate: '2025-04-10',
     endDate: '2026-02-28',
@@ -1454,15 +1872,23 @@ export const INITIAL_BATCHES: Batch[] = [
     scheduleBn: 'রবি ও মঙ্গলবার (সন্ধ্যা ৬:০০ - ৭:৩০)',
     capacity: 100,
     enrolledCount: 65,
-    status: 'ongoing'
+    status: 'ongoing',
+    order: 1,
+    archived: false,
+    price: 1299,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for Class 9 Board Students'
   },
   {
     id: 'batch-madhyamik-2026',
     programId: 'prog-class-10',
+    subjectIds: ['sub-phy'],
     name: 'Class 10 Madhyamik Physics Spark 2026',
     nameBn: 'দশম শ্রেণী স্পেশাল পদার্থ ব্যাচ - পরমাণু ২০২৬',
     courseId: 'course-10-madhyamik',
+    courseIds: ['course-10-madhyamik'],
     teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
     teacherName: 'Subrata Acharya, M.Sc.',
     startDate: '2025-04-01',
     endDate: '2026-02-28',
@@ -1470,15 +1896,23 @@ export const INITIAL_BATCHES: Batch[] = [
     scheduleBn: 'সোম, বুধ ও শুক্র (সন্ধ্যা ৭:০০ - ৮:৩০)',
     capacity: 150,
     enrolledCount: 118,
-    status: 'ongoing'
+    status: 'ongoing',
+    order: 2,
+    archived: false,
+    price: 1499,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for Class 10 / Madhyamik Aspirants'
   },
   {
     id: 'batch-hs-11-core',
     programId: 'prog-class-11',
+    subjectIds: ['sub-phy'],
     name: 'Class 11 WBCHSE Physics Newton Batch',
     nameBn: 'একাদশ ফিজিক্স ফাউন্ডেশন ব্যাচ - নিউটন ২০২৬',
     courseId: 'course-11-core',
+    courseIds: ['course-11-core'],
     teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
     teacherName: 'Subrata Acharya, M.Sc.',
     startDate: '2025-05-15',
     endDate: '2026-03-31',
@@ -1486,15 +1920,23 @@ export const INITIAL_BATCHES: Batch[] = [
     scheduleBn: 'মঙ্গল, বৃহস্পতি ও শনি (সন্ধ্যা ৬:৩০ - ৮:০০)',
     capacity: 120,
     enrolledCount: 94,
-    status: 'ongoing'
+    status: 'ongoing',
+    order: 3,
+    archived: false,
+    price: 1999,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for Class 11 Science Students'
   },
   {
     id: 'batch-hs-12-rankers',
     programId: 'prog-class-12',
+    subjectIds: ['sub-phy'],
     name: 'Class 12 HS Rankers Einstein Batch',
     nameBn: 'দ্বাদশ বোর্ড বুস্টার ব্যাচ - আইনস্টাইন ২০২৬',
     courseId: 'course-12-rankers',
+    courseIds: ['course-12-rankers'],
     teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
     teacherName: 'Subrata Acharya, M.Sc.',
     startDate: '2025-04-10',
     endDate: '2026-02-15',
@@ -1502,7 +1944,111 @@ export const INITIAL_BATCHES: Batch[] = [
     scheduleBn: 'বুধ ও রবিবার (রাত ৮:০০ - ৯:৩০)',
     capacity: 100,
     enrolledCount: 82,
-    status: 'ongoing'
+    status: 'ongoing',
+    order: 4,
+    archived: false,
+    price: 2199,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for Class 12 Board Candidates'
+  },
+  {
+    id: 'batch-neet-2026',
+    programId: 'prog-neet',
+    subjectIds: ['sub-phy'],
+    name: 'NEET Physics Caduceus Batch 2026',
+    nameBn: 'নিট ফিজিক্স ক্যাডুসিয়াস ব্যাচ ২০২৬',
+    courseId: 'course-neet',
+    courseIds: ['course-neet'],
+    teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
+    teacherName: 'Subrata Acharya, M.Sc.',
+    startDate: '2025-04-15',
+    endDate: '2026-04-30',
+    schedule: 'Tue, Thu, Sat (7:30 PM - 9:00 PM)',
+    scheduleBn: 'মঙ্গল, বৃহস্পতি ও শনি (সন্ধ্যা ৭:৩০ - ৯:০০)',
+    capacity: 150,
+    enrolledCount: 104,
+    status: 'ongoing',
+    order: 5,
+    archived: false,
+    price: 2499,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for NEET UG Aspirants'
+  },
+  {
+    id: 'batch-jee-2026',
+    programId: 'prog-jee-mains',
+    subjectIds: ['sub-phy'],
+    name: 'JEE Mains Physics Apex Batch 2026',
+    nameBn: 'জেইই মেইনস ফিজিক্স অ্যাপেক্স ব্যাচ ২০২৬',
+    courseId: 'course-jee-mains',
+    courseIds: ['course-jee-mains'],
+    teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
+    teacherName: 'Subrata Acharya, M.Sc.',
+    startDate: '2025-04-01',
+    endDate: '2026-03-31',
+    schedule: 'Mon, Wed, Fri (7:00 PM - 8:30 PM)',
+    scheduleBn: 'সোম, বুধ ও শুক্র (সন্ধ্যা ৭:০০ - ৮:৩০)',
+    capacity: 120,
+    enrolledCount: 88,
+    status: 'ongoing',
+    order: 6,
+    archived: false,
+    price: 2499,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for JEE Main Aspirants'
+  },
+  {
+    id: 'batch-wbjee-2026',
+    programId: 'prog-wbjee',
+    subjectIds: ['sub-phy', 'sub-math', 'sub-chem'],
+    name: 'WBJEE 2026 Target Engineering Batch',
+    nameBn: 'ডব্লিউবিজেইই ২০২৬ টার্গেট ইঞ্জিনিয়ারিং ব্যাচ',
+    courseId: 'course-wbjee-physics',
+    courseIds: ['course-wbjee-physics', 'course-wbjee-math', 'course-wbjee-chem'],
+    teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata', 'user-suman'],
+    teacherName: 'Subrata Acharya, M.Sc. & Suman Acharya',
+    startDate: '2025-05-01',
+    endDate: '2026-04-25',
+    schedule: 'Mon, Thu, Sun (8:00 PM - 9:30 PM)',
+    scheduleBn: 'সোম, বৃহস্পতি ও রবি (রাত ৮:০০ - ৯:৩০)',
+    capacity: 150,
+    enrolledCount: 96,
+    status: 'ongoing',
+    order: 7,
+    archived: false,
+    price: 2499,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for WBJEE 2026 Science Aspirants (PCM)',
+    meetUrl: 'https://meet.google.com/pfw-wbjee-live',
+    description: 'Integrated WBJEE live classes, recorded lectures, Physics-Mathematics-Chemistry test series, and doubt resolution.',
+    announcement: 'WBJEE Category 1-3 OMR Mock Test scheduled every Sunday morning at 10:00 AM!'
+  },
+  {
+    id: 'batch-foundation-2026',
+    programId: 'prog-foundation',
+    subjectIds: ['sub-phy'],
+    name: 'Physics Concept Foundation Batch 2026',
+    nameBn: 'ফিজিক্স কনসেপ্ট ফাউন্ডেশন ব্যাচ ২০২৬',
+    courseId: 'course-foundation',
+    courseIds: ['course-foundation'],
+    teacherId: 'user-teacher-subrata',
+    teacherIds: ['user-teacher-subrata'],
+    teacherName: 'Subrata Acharya, M.Sc.',
+    startDate: '2025-05-01',
+    endDate: '2026-03-15',
+    schedule: 'Wed, Sat (5:30 PM - 7:00 PM)',
+    scheduleBn: 'বুধ ও শনি (বিকেল ৫:৩০ - ৭:০০)',
+    capacity: 100,
+    enrolledCount: 72,
+    status: 'ongoing',
+    order: 8,
+    archived: false,
+    price: 1799,
+    enrollmentOpen: true,
+    enrollmentRule: 'Open for Early Concept Builders'
   }
 ];
 
@@ -1568,7 +2114,23 @@ export const INITIAL_LIVE_CLASSES: LiveClass[] = [
     status: 'upcoming'
   },
   {
+    id: 'live-wbjee-1',
+    programId: 'prog-wbjee',
+    batchId: 'batch-wbjee-2026',
+    title: 'WBJEE Master Session: Rotational Dynamics & Moment of Inertia Tricks',
+    titleBn: 'ডব্লিউবিজেইই স্পেশাল: ঘূর্ণন গতিবিদ্যা ও জড়তা ভ্রামকের দ্রুত সমাধান কৌশল',
+    teacherName: 'Subrata Acharya, M.Sc.',
+    subject: 'Physics',
+    chapter: 'Rotational Dynamics',
+    chapterBn: 'ঘূর্ণন গতিবিদ্যা',
+    scheduledAt: new Date(Date.now() + 1000 * 60 * 90).toISOString(),
+    durationMinutes: 90,
+    meetUrl: 'https://meet.google.com/pfw-wbjee-live',
+    status: 'upcoming'
+  },
+  {
     id: 'live-1',
+    programId: 'prog-class-10',
     batchId: 'batch-madhyamik-2026',
     title: 'Current Electricity: Advanced Resistor Combination Problems',
     titleBn: 'চলতড়িৎ: রোধের সমবায় ও তুল্য রোধ সংক্রান্ত গাণিতিক সমস্যা',
@@ -1583,6 +2145,7 @@ export const INITIAL_LIVE_CLASSES: LiveClass[] = [
   },
   {
     id: 'live-2',
+    programId: 'prog-class-11',
     batchId: 'batch-hs-11-core',
     title: "Newton's Laws of Motion & Conservation of Linear Momentum",
     titleBn: 'নিউটনের গতিসূত্র ও রৈখিক ভরবেগের সংরক্ষণ সূত্র',
@@ -1597,6 +2160,7 @@ export const INITIAL_LIVE_CLASSES: LiveClass[] = [
   },
   {
     id: 'live-3',
+    programId: 'prog-class-10',
     batchId: 'batch-madhyamik-2026',
     title: 'Live Practice: Light Refraction through Prism and Glass Slab',
     titleBn: 'আলোর প্রতিসরণ: প্রিজম ও কাঁচের ফলকের মধ্য দিয়ে আলোর গতিপথ',
@@ -1660,6 +2224,23 @@ export const INITIAL_RECORDED_CLASSES: RecordedClass[] = [
     views: 310,
     notesAvailable: true,
     summaryBn: 'বেগ-সময় লেখচিত্রের ক্ষেত্রফল কীভাবে সরণ নির্দেশ করে এবং স্পর্শকের নতি কীভাবে ত্বরণ নির্দেশ করে তা সুস্পষ্ট করা হয়েছে।'
+  },
+  {
+    id: 'rec-wbjee-1',
+    programId: 'prog-wbjee',
+    batchId: 'batch-wbjee-2026',
+    courseId: 'course-wbjee-physics',
+    title: 'WBJEE Physics: Rotational Inertia & Parallel Axis Theorem Tricks',
+    titleBn: 'WBJEE পদার্থবিজ্ঞান: জড়তা ভ্রামক ও সমান্তরাল অক্ষ উপপাদ্যের প্রয়োগ',
+    subject: 'Physics',
+    chapter: 'Rotational Dynamics',
+    chapterBn: 'ঘূর্ণন গতিবিদ্যা',
+    durationMinutes: 54,
+    videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+    thumbnail: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=600&q=80',
+    views: 265,
+    notesAvailable: true,
+    summaryBn: 'WBJEE ক্যাটাগরি ১ ও ২ প্রশ্নে ঘূর্ণন গতিবিদ্যা ও জড়তা ভ্রামকের দ্রুত সমাধান পদ্ধতি বিস্তারিত দেখানো হয়েছে।'
   }
 ];
 
@@ -1727,6 +2308,24 @@ export const INITIAL_STUDY_MATERIALS: StudyMaterial[] = [
     downloadCount: 760,
     createdAt: '2025-02-18',
     pages: 18
+  },
+  {
+    id: 'mat-wbjee-1',
+    programId: 'prog-wbjee',
+    courseId: 'course-wbjee-physics',
+    title: 'WBJEE Physics, Mathematics & Chemistry Rapid Formula Compendium',
+    titleBn: 'WBJEE পদার্থ, গণিত ও রসায়ন সম্পূর্ণ কুইক ফর্মুলা শিট',
+    category: 'formula_sheet',
+    subject: 'Physics, Mathematics & Chemistry',
+    classLevel: 'WBJEE',
+    chapter: 'WBJEE Complete Syllabus',
+    chapterBn: 'সম্পূর্ণ WBJEE সিলেবাস',
+    language: 'both',
+    fileSize: '5.8 MB',
+    downloadUrl: '#download-wbjee-formula-sheet',
+    downloadCount: 640,
+    createdAt: '2025-02-20',
+    pages: 32
   }
 ];
 
@@ -1924,6 +2523,118 @@ export const INITIAL_EXAMS: Exam[] = [
         trueFalseAnswer: false,
         explanationBn: 'মিথ্যা। অ্যামমিটারের অভ্যন্তরীণ রোধ অত্যন্ত কম থাকে, তাই সম্পূর্ণ প্রবাহমাত্রাকে পরিমাপ করতে একে সর্বদা শ্রেণিসমবায়ে (Series) যুক্ত করতে হয়।',
         explanationEn: 'False. Ammeters have very low resistance and must be connected in Series.'
+      }
+    ]
+  },
+  {
+    id: 'exam-wbjee-mock-1',
+    programId: 'prog-wbjee',
+    courseId: 'course-wbjee-physics',
+    title: 'WBJEE 2026 Combined PCM Pattern Mock Test 01',
+    titleBn: 'ডব্লিউবিজেইই ২০২৬ পদার্থবিজ্ঞান, গণিত ও রসায়ন মক টেস্ট ০১',
+    subject: 'Physics, Mathematics & Chemistry',
+    classLevel: 'WBJEE',
+    board: 'WBJEEB',
+    durationMinutes: 30,
+    totalMarks: 20,
+    passMarks: 8,
+    negativeMarking: 0.25,
+    scheduledStart: '2025-01-01T00:00:00Z',
+    scheduledEnd: '2026-12-31T23:59:59Z',
+    status: 'active',
+    instructionsBn: [
+      'এই মক টেস্টে WBJEE প্যাটার্ন অনুযায়ী পদার্থবিজ্ঞান, গণিত ও রসায়নের বাছাই করা প্রশ্ন রয়েছে।',
+      'ভুল উত্তরের জন্য ০.২৫ নেগেটিভ মার্কিং প্রযোজ্য (Category 1)।'
+    ],
+    instructionsEn: [
+      'Contains curated WBJEE-pattern questions across Physics, Mathematics & Chemistry.',
+      'Negative marking of 0.25 applies per wrong option.'
+    ],
+    questions: [
+      {
+        id: 'q-wbjee-1',
+        examId: 'exam-wbjee-mock-1',
+        questionText: 'A solid sphere rolls without slipping down an inclined plane of inclination 30°. What is its linear acceleration in terms of g?',
+        questionTextBn: 'একটি নিরেট গোলক ৩০° আনত তল বরাবর না পিছলে গড়িয়ে নামলে তার রৈখিক ত্বরণ কত হবে?',
+        type: 'mcq',
+        marks: 4,
+        topic: 'Physics • Rotational Dynamics',
+        difficulty: 'medium',
+        options: [
+          { id: 'wb-1a', text: '5g / 14', textBn: '5g / 14' },
+          { id: 'wb-1b', text: 'g / 2', textBn: 'g / 2' },
+          { id: 'wb-1c', text: 'g / 3', textBn: 'g / 3' },
+          { id: 'wb-1d', text: '7g / 10', textBn: '7g / 10' }
+        ],
+        correctOptionId: 'wb-1a',
+        explanationBn: 'নিরেট গোলকের ক্ষেত্রে I = (2/5)MR² এবং ত্বরণ a = g sinθ / (1 + k²/R²) = (g/2) / (1 + 2/5) = 5g/14।',
+        explanationEn: 'a = g sin30° / (1 + 2/5) = (g/2)/(7/5) = 5g/14.'
+      },
+      {
+        id: 'q-wbjee-2',
+        examId: 'exam-wbjee-mock-1',
+        questionText: 'If f(x) = x³ + 3x + 2, find the value of (f⁻¹)′(2).',
+        questionTextBn: 'যদি f(x) = x³ + 3x + 2 হয়, তবে (f⁻¹)′(2) এর মান কত?',
+        type: 'mcq',
+        marks: 4,
+        topic: 'Mathematics • Calculus',
+        difficulty: 'medium',
+        options: [
+          { id: 'wb-2a', text: '1/3', textBn: '1/3' },
+          { id: 'wb-2b', text: '3', textBn: '3' },
+          { id: 'wb-2c', text: '1/6', textBn: '1/6' },
+          { id: 'wb-2d', text: '1/2', textBn: '1/2' }
+        ],
+        correctOptionId: 'wb-2a',
+        explanationBn: 'f(0) = 2 => f⁻¹(2) = 0। আবার f′(x) = 3x² + 3 => f′(0) = 3। অতএব (f⁻¹)′(2) = 1/f′(0) = 1/3।',
+        explanationEn: 'f(0) = 2, f′(x) = 3x² + 3, so (f⁻¹)′(2) = 1/f′(0) = 1/3.'
+      },
+      {
+        id: 'q-wbjee-3',
+        examId: 'exam-wbjee-mock-1',
+        questionText: 'Which complex ion is paramagnetic with 2 unpaired electrons among [NiCl₄]²⁻ and [Ni(CN)₄]²⁻?',
+        questionTextBn: '[NiCl₄]²⁻ এবং [Ni(CN)₄]²⁻ এর মধ্যে কোনটি ২টি অযুগ্ম ইলেকট্রন সহ প্যারাম্যাগনেটিক?',
+        type: 'mcq',
+        marks: 4,
+        topic: 'Chemistry • Coordination Compounds',
+        difficulty: 'medium',
+        options: [
+          { id: 'wb-3a', text: '[NiCl₄]²⁻', textBn: '[NiCl₄]²⁻' },
+          { id: 'wb-3b', text: '[Ni(CN)₄]²⁻', textBn: '[Ni(CN)₄]²⁻' },
+          { id: 'wb-3c', text: 'Both are diamagnetic', textBn: 'উভয়ই ডায়াম্যাগনেটিক' },
+          { id: 'wb-3d', text: 'Both are paramagnetic', textBn: 'উভয়ই প্যারাম্যাগনেটিক' }
+        ],
+        correctOptionId: 'wb-3a',
+        explanationBn: 'Cl⁻ দুর্বল লিগ্যান্ড হওয়ায় sp³ সংকরায়ণে [NiCl₄]²⁻-এ দুটি অযুগ্ম ইলেকট্রন থাকে।',
+        explanationEn: 'Cl⁻ is a weak-field ligand, leaving 2 unpaired electrons in tetrahedral [NiCl₄]²⁻.'
+      },
+      {
+        id: 'q-wbjee-4',
+        examId: 'exam-wbjee-mock-1',
+        questionText: 'A parallel-plate capacitor with capacitance 4 μF is charged to 200 V. Calculate the stored electrostatic energy in milli-Joules (mJ).',
+        questionTextBn: '4 μF ধারকত্ব বিশিষ্ট একটি ধারককে 200 V বিভবে আহিত করলে সঞ্চিত স্থিতিতড়িৎ শক্তি কত মিলি-জুল (mJ) হবে?',
+        type: 'numerical',
+        marks: 4,
+        topic: 'Physics • Capacitors',
+        difficulty: 'easy',
+        numericalAnswer: 80,
+        tolerance: 0.5,
+        explanationBn: 'U = ½ CV² = 0.5 × (4 × 10⁻⁶) × (200)² = 2 × 10⁻⁶ × 40,000 = 0.08 J = 80 mJ।',
+        explanationEn: 'U = 0.5 * 4e-6 * 200^2 = 0.08 J = 80 mJ.'
+      },
+      {
+        id: 'q-wbjee-5',
+        examId: 'exam-wbjee-mock-1',
+        questionText: 'The rate constant of a first-order reaction is 0.693 min⁻¹. What is its half-life (t₁/₂) in minutes?',
+        questionTextBn: 'একটি প্রথম ক্রমের বিক্রিয়ার হার ধ্রুবক 0.693 min⁻¹ হলে তার অর্ধায়ু (t₁/₂) কত মিনিট?',
+        type: 'numerical',
+        marks: 4,
+        topic: 'Chemistry • Chemical Kinetics',
+        difficulty: 'easy',
+        numericalAnswer: 1,
+        tolerance: 0.05,
+        explanationBn: 'প্রথম ক্রম বিক্রিয়ার অর্ধায়ু t₁/₂ = 0.693 / k = 0.693 / 0.693 = 1 মিনিট।',
+        explanationEn: 't₁/₂ = 0.693 / k = 0.693 / 0.693 = 1 min.'
       }
     ]
   }

@@ -1,19 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { Program, Course, Batch, LiveClass, AppSettings } from '../../types';
+import {
+  Program,
+  PublicFacultyCard,
+  Course,
+  Batch,
+  LiveClass,
+  RecordedClass,
+  StudyMaterial,
+  Announcement,
+  AppSettings
+} from '../../types';
 import { api } from '../../services/api';
-import { WebsiteSocialSection } from '../social/OfficialSocialChannels';
+import { WebsiteSocialSection, SocialPlatformIcon } from '../social/OfficialSocialChannels';
+import { OFFICIAL_SOCIAL_CHANNELS } from '../../data/mockData';
 import {
   Atom,
   ArrowRight,
   CheckCircle2,
-  Play,
   Calendar,
   Clock,
   BookOpen,
   Award,
-  Users,
   Video,
   FileCheck,
   ChevronDown,
@@ -21,17 +30,17 @@ import {
   Mail,
   MapPin,
   Sparkles,
-  ShieldCheck,
   Zap,
-  HelpCircle,
   ExternalLink,
   GraduationCap,
   Target,
-  Flame,
   Compass,
   Layers,
   Stethoscope,
-  X
+  Search,
+  Download,
+  Bell,
+  Users
 } from 'lucide-react';
 
 interface WebsiteHomeProps {
@@ -39,10 +48,31 @@ interface WebsiteHomeProps {
   courses: Course[];
   batches: Batch[];
   liveClasses: LiveClass[];
+  recordedClasses?: RecordedClass[];
+  studyMaterials?: StudyMaterial[];
+  announcements?: Announcement[];
+  faculty?: PublicFacultyCard[];
+  settings?: AppSettings;
   onSelectCourse: (course: Course) => void;
+  onExploreCourse?: (course: Course) => void;
+  onExploreProgram?: (program: Program) => void;
+  onOpenSearch?: () => void;
   onOpenAuth: () => void;
   onOpenMobileApp: () => void;
   onOpenTools: () => void;
+}
+
+function safeHref(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/') || trimmed.startsWith('#')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
@@ -50,23 +80,54 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
   courses = [],
   batches = [],
   liveClasses = [],
+  recordedClasses = [],
+  studyMaterials = [],
+  announcements = [],
+  faculty: propFaculty,
+  settings: propSettings,
   onSelectCourse,
+  onExploreCourse,
+  onExploreProgram,
+  onOpenSearch,
   onOpenAuth,
   onOpenMobileApp,
   onOpenTools
 }) => {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { t } = useLanguage();
 
-  // Dynamic CMS Settings State
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [fetchedSettings, setFetchedSettings] = useState<AppSettings | null>(null);
+  const [fetchedFaculty, setFetchedFaculty] = useState<PublicFacultyCard[]>([]);
 
   useEffect(() => {
-    api.getSettings().then(setSettings).catch(console.warn);
-  }, []);
+    if (!propSettings) {
+      api.getSettings().then(setFetchedSettings).catch(console.warn);
+    }
+  }, [propSettings]);
 
-  // Active Program filter for courses
+  useEffect(() => {
+    if (!propFaculty) {
+      api.getFaculty().then(setFetchedFaculty).catch(() => setFetchedFaculty([]));
+    }
+  }, [propFaculty]);
+
+  const effectiveSettings = propSettings || fetchedSettings;
+  const facultyList = propFaculty && propFaculty.length > 0 ? propFaculty : fetchedFaculty;
+  const cms = effectiveSettings?.websiteCms;
+  const brandName = effectiveSettings?.brandName || 'PHYSICS FORWARD';
+  const brandParts = brandName.split(' ');
+  const brandFirst = brandParts[0] || 'PHYSICS';
+  const brandRest = brandParts.slice(1).join(' ') || 'FORWARD';
+  const officialPhone = effectiveSettings?.contactPhone || '8972263462';
+  const officialEmail = effectiveSettings?.contactEmail || 'suman.acharya.980967@outlook.com';
+  const contactAddress = effectiveSettings?.contactAddress || 'Contai, Purba Medinipur, West Bengal, India';
+  const upcomingLive = liveClasses.find(l => l.status === 'live' || l.status === 'upcoming') || liveClasses[0];
+
+  // Course Discovery Filter & Sort State
   const [selectedProgramId, setSelectedProgramId] = useState('all');
+  const [courseSearch, setCourseSearch] = useState('');
+  const [priceFilter, setPriceFilter] = useState<'all' | 'free' | 'paid'>('all');
+  const [courseSort, setCourseSort] = useState<'order' | 'price_asc' | 'price_desc'>('order');
 
   // Contact form state
   const [contactName, setContactName] = useState('');
@@ -77,11 +138,9 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactSuccess, setContactSuccess] = useState(false);
 
-  // FAQ accordion state
+  // FAQ & Resource Download feedback
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-
-  // Program Exploration Modal State
-  const [programModal, setProgramModal] = useState<Program | null>(null);
+  const [resourceToast, setResourceToast] = useState<string | null>(null);
 
   const getProgramIcon = (iconName?: string) => {
     switch (iconName?.toLowerCase()) {
@@ -98,31 +157,90 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     }
   };
 
-  // Filter active and unarchived programs sorted by display order (respecting displayOnWebsite)
-  const activePrograms = (programs || [])
-    .filter(p => p && p.active && !p.archived && p.displayOnWebsite !== false)
-    .sort((a, b) => (a.order || 999) - (b.order || 999));
+  // Dynamic published & active records (zero private/draft leaks)
+  const activePrograms = useMemo(
+    () =>
+      (programs || [])
+        .filter(p => p && p.active && !p.archived && p.displayOnWebsite !== false)
+        .sort((a, b) => (a.order || 999) - (b.order || 999)),
+    [programs]
+  );
 
-  const filteredCourses = (courses || [])
-    .filter(c => !c.archived && c.published !== false && c.displayOnWebsite !== false)
-    .filter(c => {
-      if (selectedProgramId === 'all') return true;
-      return c.programId === selectedProgramId;
-    })
-    .sort((a, b) => (a.order || 999) - (b.order || 999));
+  const publicCourses = useMemo(
+    () =>
+      (courses || [])
+        .filter(c => {
+          const pubStatus =
+            c.publicationStatus || (c.archived ? 'archived' : c.published === false ? 'unpublished' : 'published');
+          return !c.archived && c.published !== false && pubStatus === 'published' && c.displayOnWebsite !== false;
+        })
+        .sort((a, b) => (a.order || 999) - (b.order || 999)),
+    [courses]
+  );
+
+  const filteredCourses = useMemo(() => {
+    const q = courseSearch.trim().toLowerCase();
+    const list = publicCourses.filter(c => {
+      if (selectedProgramId !== 'all' && c.programId !== selectedProgramId) return false;
+      if (priceFilter === 'free' && !(c.isFree || c.price === 0)) return false;
+      if (priceFilter === 'paid' && (c.isFree || c.price === 0)) return false;
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        (c.titleBn || '').toLowerCase().includes(q) ||
+        (c.subject || '').toLowerCase().includes(q) ||
+        (c.facultyName || '').toLowerCase().includes(q) ||
+        (c.shortDescription || c.description || '').toLowerCase().includes(q)
+      );
+    });
+    if (courseSort === 'price_asc') return [...list].sort((a, b) => (a.price || 0) - (b.price || 0));
+    if (courseSort === 'price_desc') return [...list].sort((a, b) => (b.price || 0) - (a.price || 0));
+    return list;
+  }, [publicCourses, selectedProgramId, priceFilter, courseSearch, courseSort]);
+
+  const activeBatches = useMemo(
+    () =>
+      (batches || [])
+        .filter(b => b && !b.archived && b.workflowStatus !== 'draft')
+        .sort((a, b) => (a.order || 999) - (b.order || 999)),
+    [batches]
+  );
+
+  const upcomingPublicLive = useMemo(
+    () =>
+      (liveClasses || [])
+        .filter(l => l.status === 'live' || l.status === 'upcoming')
+        .slice(0, 4),
+    [liveClasses]
+  );
+
+  const publicResources = useMemo(
+    () =>
+      (studyMaterials || [])
+        .filter(
+          m =>
+            !m.archived &&
+            m.published !== false &&
+            (m.accessRule === 'public' || m.accessRule === 'preview')
+        )
+        .slice(0, 6),
+    [studyMaterials]
+  );
+
+  const publicAnnouncements = useMemo(
+    () => (announcements || []).filter(a => a.target === 'all').slice(0, 4),
+    [announcements]
+  );
 
   const getProgramCourses = (progId: string) =>
-    (courses || [])
-      .filter(c => c.programId === progId && !c.archived && c.published !== false && c.displayOnWebsite !== false)
-      .sort((a, b) => (a.order || 999) - (b.order || 999));
+    publicCourses.filter(c => c.programId === progId);
 
-  const handleProgramSelect = (prog: Program) => {
-    const progCourses = getProgramCourses(prog.id);
-    const openCourse = progCourses.find(c => c.enrollmentOpen !== false);
-    if (openCourse) {
-      onSelectCourse(openCourse);
+  const handleProgramExplore = (prog: Program) => {
+    if (onExploreProgram) {
+      onExploreProgram(prog);
     } else {
-      setProgramModal(prog);
+      setSelectedProgramId(prog.id);
+      document.getElementById('courses')?.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
@@ -151,1097 +269,1422 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     }
   };
 
-  const faqs = [
+  const faqs =
+    cms?.faqs && cms.faqs.length > 0
+      ? cms.faqs.map(item => ({
+          qBn: item.questionBn || item.question,
+          qEn: item.question,
+          aBn: item.answerBn || item.answer,
+          aEn: item.answer
+        }))
+      : [
+          {
+            qBn: 'ক্লাসগুলো কি সম্পূর্ণ বাংলা ভাষায় পরিচালিত হয়?',
+            qEn: 'Are the classes conducted primarily in Bengali?',
+            aBn: 'হ্যাঁ, প্রতিটি অধ্যায়ের বৈজ্ঞানিক ব্যাখ্যা, সমীকরণ এবং গাণিতিক সমস্যার সমাধান সম্পূর্ণ প্রাঞ্জল বাংলা ভাষায় বোঝানো হয়।',
+            aEn: 'Yes, all scientific explanations and numericals are taught in crystal-clear Bengali while teaching standard technical terms.'
+          },
+          {
+            qBn: 'লাইভ ক্লাস মিস হলে কি রেকর্ডিং দেখা যাবে?',
+            qEn: 'Can I watch recorded lessons if I miss a live class?',
+            aBn: 'অবশ্যই! প্রতিটি লাইভ ক্লাসের পর এইচডি রেকর্ডিং অ্যাপ ও ওয়েবসাইট উভয় জায়গায় যুক্ত হয়।',
+            aEn: 'Yes, every live session recording is available on both the student website and mobile app.'
+          },
+          {
+            qBn: 'স্টাডি মেটেরিয়াল ও ফর্মুলা শিট কীভাবে পাবো?',
+            qEn: 'How will I receive study materials and formula sheets?',
+            aBn: 'এনরোল করার পর স্টুডেন্ট ড্যাশবোর্ডের Study Materials সেকশন থেকে অধ্যায়ভিত্তিক নোট ও ফর্মুলা শিট ডাউনলোড করা যায়।',
+            aEn: 'Enrolled students can securely download chapterwise notes, formula sheets, and solved past papers from the Student Portal.'
+          }
+        ];
+
+  // Respect CMS section visibility & order cleanly
+  const isSectionEnabled = (sectionId: string): boolean => {
+    if (!cms?.sections || cms.sections.length === 0) return true;
+    const found = cms.sections.find(s => s.id === sectionId);
+    return found ? found.enabled !== false : true;
+  };
+
+  const sectionOrder = (sectionId: string, fallbackOrder: number): number => {
+    const found = cms?.sections?.find(s => s.id === sectionId);
+    return found?.order ?? fallbackOrder;
+  };
+
+  const whyItems =
+    cms?.whyChooseUs && cms.whyChooseUs.length > 0
+      ? cms.whyChooseUs
+      : [
+          {
+            id: 'w1',
+            title: 'Native Bengali Explanations',
+            titleBn: 'মাতৃভাষায় স্পষ্ট ধারণা',
+            desc: 'Complex physical laws explained intuitively to remove science fear.',
+            descBn: 'জটিল সূত্র ও ফিজিক্সের নিয়মগুলোকে সহজ উদাহরণ দিয়ে বোঝানো হয়।',
+            icon: 'atom'
+          },
+          {
+            id: 'w2',
+            title: 'Live & Recorded Sync',
+            titleBn: 'লাইভ ও রেকর্ডেড সিঙ্ক',
+            desc: 'Interactive live sessions with instant Web + Mobile App recording access.',
+            descBn: 'সরাসরি প্রশ্নোত্তরের লাইভ ক্লাস ও ২৪x৭ রেকর্ডিং ব্যাকআপ।',
+            icon: 'video'
+          },
+          {
+            id: 'w3',
+            title: 'Online Timed Mock Tests',
+            titleBn: 'অনলাইন টাইমড মক টেস্ট',
+            desc: 'Server-evaluated exams with topic analytics and instant solutions.',
+            descBn: 'বোর্ড পরীক্ষার প্যাটার্নে পরীক্ষা ও অধ্যায়ভিত্তিক বিশ্লেষণ।',
+            icon: 'filecheck'
+          },
+          {
+            id: 'w4',
+            title: 'Interactive Physics Tools',
+            titleBn: 'ফর্মুলা ব্যাঙ্ক ও সলভার',
+            desc: 'Formula library, unit converters, and optical/kinematics calculators.',
+            descBn: 'অধ্যায়ভিত্তিক ফর্মুলা শিট, একক রূপান্তর ও গাণিতিক ক্যালকুলেটর।',
+            icon: 'bookopen'
+          }
+        ];
+
+  const totalCurriculumLessons = publicCourses.reduce(
+    (sum, c) =>
+      sum + (c.totalLessons || (c.syllabus || []).reduce((s, ch) => s + (ch.lessons?.length || 0), 0)),
+    0
+  );
+
+  const orderedSectionBlocks: { id: string; order: number; element: React.ReactNode }[] = [
     {
-      qBn: 'ক্লাসগুলো কি সম্পূর্ণ বাংলা ভাষায় পরিচালিত হয়?',
-      qEn: 'Are the classes conducted primarily in Bengali?',
-      aBn: 'হ্যাঁ, প্রতিটি অধ্যায়ের বৈজ্ঞানিক ব্যাখ্যা, সমীকরণ এবং গাণিতিক সমস্যার সমাধান সম্পূর্ণ প্রাঞ্জল বাংলা ভাষায় বোঝানো হয়। সাথে সাথে উচ্চমাধ্যমিক ও প্রবেশিকা পরীক্ষার জন্য প্রয়োজনীয় ইংরেজি পারিভাষিক শব্দও (Technical Terms) শিখিয়ে দেওয়া হয়।',
-      aEn: 'Yes, all scientific explanations and numericals are taught in crystal-clear Bengali, while familiarizing students with essential English technical terms for board & competitive exams.'
-    },
-    {
-      qBn: 'লাইভ ক্লাস মিস হলে কি রেকর্ডিং দেখা যাবে?',
-      qEn: 'Can I watch recorded lessons if I miss a live class?',
-      aBn: 'অবশ্যই! প্রতিটি লাইভ ক্লাস শেষ হওয়ার কয়েক ঘণ্টার মধ্যেই ফুল এইচডি কোয়ালিটিতে অ্যাপ এবং ওয়েবসাইটে আপলোড হয়ে যায়। তুমি যতবার খুশি রিভিশন দিতে পারো।',
-      aEn: 'Absolutely. Every live session is uploaded in Full HD to both the mobile app and website for unlimited revisions.'
-    },
-    {
-      qBn: 'স্টাডি মেটেরিয়াল ও ফর্মুলা শিট কীভাবে পাবো?',
-      qEn: 'How will I receive study materials and formula sheets?',
-      aBn: 'এনরোল করার সাথে সাথে ড্যাশবোর্ডের "Study Materials" সেকশন থেকে অধ্যায়ভিত্তিক হ্যান্ডরিটেন নোট, ফর্মুলা শিট এবং বিগত ৫ বছরের বোর্ড সমাধান পিডিএফ ডাউনলোড ও প্রিন্ট করা যাবে।',
-      aEn: 'Enrolled students can immediately download and print chapterwise handwritten notes, formula sheets, and past 5-year solved board papers.'
-    },
-    {
-      qBn: 'ভবিষ্যতে গণিত বা অন্যান্য বিষয় কি যুক্ত হবে?',
-      qEn: 'Will other subjects like Mathematics or Chemistry be added in future?',
-      aBn: 'হ্যাঁ, ফিজিক্স ফরওয়ার্ডের আর্কিটেকচার এমনভাবে তৈরি যাতে আগামী শিক্ষাবর্ষে গণিত, রসায়ন এবং জীববিজ্ঞান অন্তর্ভুক্ত হবে।',
-      aEn: 'Yes, our modular academic system is expanding into Mathematics, Chemistry, and Biology in the coming sessions.'
-    }
-  ];
+      id: 'sec-hero',
+      order: sectionOrder('sec-hero', 1),
+      element: isSectionEnabled('sec-hero') ? (
+        <section key="sec-hero" className="relative overflow-hidden pt-6 sm:pt-12 pb-10 sm:pb-16 border-b border-neutral-200 dark:border-neutral-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+              <div className="lg:col-span-7 space-y-6 text-center lg:text-left">
+                <p className="text-xs font-extrabold uppercase tracking-widest text-[#FF9933]">
+                  {t(
+                    cms?.heroBadgeBn || 'বাংলা মাধ্যমের জন্য বিশেষায়িত ফিজিক্স প্ল্যাটফর্ম',
+                    cms?.heroBadge || 'Specialized Physics Learning Platform'
+                  )}
+                </p>
 
-  return (
-    <div className="space-y-16 sm:space-y-24">
-      {/* 1. HERO SECTION */}
-      <section className="relative overflow-hidden pt-8 sm:pt-14 pb-12 sm:pb-20 border-b border-neutral-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-            {/* Left Content */}
-            <div className="lg:col-span-7 space-y-6 text-center lg:text-left">
-              {/* Badge */}
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-xs font-bold text-neutral-900 shadow-xs">
-                <span className="w-2 h-2 rounded-full bg-[#FF9933] animate-ping"></span>
-                <span>{t('বাংলা মাধ্যমের জন্য বিশেষায়িত ফিজিক্স প্ল্যাটফর্ম', 'First-Class Bengali-Medium Physics Platform')}</span>
-              </div>
+                <div className="space-y-2">
+                  <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-[#111111] dark:text-white">
+                    {brandFirst} <span className="text-[#FF9933]">{brandRest}</span>
+                  </h1>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-800 dark:text-neutral-200">
+                    {t(
+                      cms?.heroHeadlineBn || effectiveSettings?.taglineBn || '“পদার্থবিজ্ঞান বোঝো, এগিয়ে চলো।”',
+                      cms?.heroHeadline || effectiveSettings?.tagline || '“Understand Physics. Move Forward.”'
+                    )}
+                  </h2>
+                </div>
 
-              {/* Main Heading */}
-              <div className="space-y-2">
-                <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-[#111111]">
-                  PHYSICS <span className="text-[#FF9933]">FORWARD</span>
-                </h1>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-800">
-                  {t('“পদার্থবিজ্ঞান বোঝো, এগিয়ে চলো।”', '“Understand Physics. Move Forward.”')}
-                </h2>
-              </div>
+                <p className="text-base sm:text-lg text-neutral-600 dark:text-neutral-300 max-w-2xl leading-relaxed mx-auto lg:mx-0">
+                  {t(
+                    cms?.heroSubheadlineBn ||
+                      `বর্তমানে সক্রিয় ${activePrograms.length}টি একাডেমিক প্রোগ্রাম (${activePrograms.map(p => p.name).join(', ')}) — লাইভ ক্লাস, রেকর্ডেড লেকচার, অধ্যায়ভিত্তিক নোটস এবং অনলাইন মক টেস্ট সহ।`,
+                    cms?.heroSubheadline ||
+                      `Structured concept-first learning across ${activePrograms.length} active programs (${activePrograms.map(p => p.name).join(', ')}) with live classes, recorded lectures, study materials, and timed tests.`
+                  )}
+                </p>
 
-              {/* Supporting Description */}
-              <p className="text-base sm:text-lg text-neutral-600 max-w-2xl leading-relaxed mx-auto lg:mx-0">
-                {t(
-                  'বাংলা মাধ্যমের শিক্ষার্থীদের জন্য আধুনিক, ধারণানির্ভর শিক্ষণ ব্যবস্থা। ৭টি সুনির্দিষ্ট একাডেমিক প্রোগ্রাম—Class 9, Class 10, Class 11, Class 12, NEET, JEE Mains ও Foundation—এর মাধ্যমে লাইভ ক্লাস, রেকর্ডেড লেকচার ও টেস্ট সিরিজের সাহায্যে পদার্থবিদ্যায় নিশ্চিত সাফল্য।',
-                  'Concept-focused Physics learning for Bengali-medium students with 7 comprehensive programs: Class 9, Class 10, Class 11, Class 12, NEET, JEE Mains, and Foundation.'
-                )}
-              </p>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3.5 pt-2">
-                <a
-                  href="#programs"
-                  className="px-6 py-3.5 rounded-xl bg-[#FF9933] text-black font-extrabold text-sm hover:bg-[#ffaa55] transition-all shadow-md shadow-orange-500/20 flex items-center gap-2"
-                >
-                  <span>{t('আমাদের প্রোগ্রামসমূহ দেখুন', 'Explore Our Programs')}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </a>
-
-                <a
-                  href="#courses"
-                  className="px-6 py-3.5 rounded-xl bg-[#111111] text-white font-bold text-sm hover:bg-neutral-800 transition-all flex items-center gap-2"
-                >
-                  <span>{t('কোর্স ক্যাটালগ', 'Browse Courses')}</span>
-                </a>
-
-                {!isAuthenticated ? (
-                  <button
-                    onClick={onOpenAuth}
-                    className="px-5 py-3.5 rounded-xl bg-white text-neutral-800 font-bold text-sm border border-neutral-300 hover:bg-neutral-50 transition-all"
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
+                  <a
+                    href="#programs"
+                    className="px-6 py-3.5 rounded-xl bg-[#FF9933] text-black font-extrabold text-sm hover:bg-[#ffaa55] transition-colors flex items-center gap-2"
                   >
-                    {t('স্টুডেন্ট লগইন', 'Student Login')}
-                  </button>
-                ) : (
-                  <button
-                    onClick={onOpenTools}
-                    className="px-5 py-3.5 rounded-xl bg-orange-50 text-neutral-900 font-bold text-sm border border-orange-200 hover:bg-orange-100 transition-all flex items-center gap-1.5"
+                    <span>{t('প্রোগ্রামসমূহ দেখুন', 'Explore Programs')}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </a>
+
+                  <a
+                    href="#courses"
+                    className="px-6 py-3.5 rounded-xl bg-[#111111] dark:bg-neutral-800 text-white font-bold text-sm hover:bg-neutral-800 dark:hover:bg-neutral-700 transition-colors border border-neutral-800 dark:border-neutral-700"
                   >
-                    <Zap className="w-4 h-4 text-[#FF9933]" />
-                    <span>{t('ফিজিক্স টুলস', 'Physics Tools')}</span>
+                    <span>{t('কোর্স ক্যাটালগ', 'Browse Courses')}</span>
+                  </a>
+
+                  {onOpenSearch && (
+                    <button
+                      type="button"
+                      onClick={onOpenSearch}
+                      className="px-4 py-3.5 rounded-xl bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 font-bold text-sm border border-neutral-300 dark:border-neutral-700 hover:border-[#FF9933] transition-colors flex items-center gap-1.5"
+                    >
+                      <Search className="w-4 h-4 text-[#FF9933]" />
+                      <span>{t('খুঁজুন', 'Search')}</span>
+                    </button>
+                  )}
+
+                  {!isAuthenticated ? (
+                    <button
+                      type="button"
+                      onClick={onOpenAuth}
+                      className="px-5 py-3.5 rounded-xl bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 font-bold text-sm border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+                    >
+                      {t('স্টুডেন্ট লগইন', 'Student Login')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenTools}
+                      className="px-5 py-3.5 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-neutral-900 dark:text-orange-200 font-bold text-sm border border-orange-200 dark:border-orange-900 hover:bg-orange-100 dark:hover:bg-orange-950/70 transition-colors flex items-center gap-1.5"
+                    >
+                      <Zap className="w-4 h-4 text-[#FF9933]" />
+                      <span>{t('ফিজিক্স টুলস', 'Physics Tools')}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="pt-3 flex flex-wrap items-center justify-center lg:justify-start gap-6 text-xs text-neutral-600 dark:text-neutral-400 font-medium">
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t('সহজ বাংলা ও ইংরেজি ব্যাখ্যা', 'Bilingual Bengali + English')}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t('টাইমড অনলাইন পরীক্ষা', 'Timed Online Assessments')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenMobileApp}
+                    className="flex items-center gap-1.5 hover:text-[#FF9933] transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t('মোবাইল অ্যাপ ও ওয়েব সিঙ্ক', 'Mobile App & Web Synced')}</span>
                   </button>
-                )}
-              </div>
-
-              {/* Trust Indicators */}
-              <div className="pt-4 flex flex-wrap items-center justify-center lg:justify-start gap-6 text-xs text-neutral-600 font-medium">
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>{t('সহজ বাংলা ভাষায় গাণিতিক সমাধান', 'Native Bengali Explanations')}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>{t('সাপ্তাহিক অনলাইন মক টেস্ট', 'Weekly Online Mock Tests')}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>{t('মোবাইল ও ওয়েব দুই মাধ্যমেই ব্যবহারযোগ্য', 'Mobile App & Web Synced')}</span>
                 </div>
               </div>
-            </div>
 
-            {/* Right Card / Live Stream Preview */}
-            <div className="lg:col-span-5">
-              <div className="bg-white rounded-3xl p-6 sm:p-7 border border-neutral-200 shadow-xl relative">
-                <div className="flex items-center justify-between mb-4">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-red-600 bg-red-50 px-2.5 py-1 rounded-full">
-                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
-                    {t('আসন্ন লাইভ ক্লাস', 'Upcoming Live Session')}
-                  </span>
-                  <span className="text-xs font-mono font-bold text-[#FF9933] bg-orange-50 px-2 py-0.5 rounded">
-                    JEE Mains & Foundation
-                  </span>
-                </div>
-
-                <div className="relative rounded-2xl overflow-hidden mb-4 border border-neutral-200 group">
-                  <img
-                    src="https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?auto=format&fit=crop&w=700&q=80"
-                    alt="Physics Live Lecture"
-                    className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end p-4">
-                    <div className="text-white">
-                      <p className="text-[11px] font-bold text-[#FF9933] uppercase">Kinematics & Problem-Solving</p>
-                      <h4 className="text-sm font-bold">নততলে প্রক্ষেপকের গতি ও শর্টকাট টেকনিক</h4>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 text-xs text-neutral-600 mb-5">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Calendar className="w-4 h-4 text-[#FF9933]" />
-                      <span>{t('আজ সন্ধ্যা ৭:০০ - ৮:৩০', 'Tonight 7:00 PM')}</span>
+              <div className="lg:col-span-5">
+                <div className="bg-white dark:bg-neutral-900 rounded-3xl p-6 sm:p-7 border border-neutral-200 dark:border-neutral-800 shadow-xl">
+                  <div className="flex items-center justify-between mb-4 text-xs">
+                    <span className="font-extrabold uppercase tracking-wider text-red-600 dark:text-red-400">
+                      {upcomingLive?.status === 'live'
+                        ? t('এখন লাইভ চলছে', 'Live Session Active')
+                        : t('আসন্ন লাইভ ক্লাস', 'Upcoming Live Session')}
                     </span>
-                    <span className="font-semibold text-neutral-800">Subrata Sir, M.Sc.</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-[#FF9933]" />
-                      <span>{t('সময়কাল: ৯০ মিনিট', 'Duration: 90 Mins')}</span>
-                    </span>
-                    <span className="text-emerald-700 font-bold">{t('লাইভ ডাউট সলভ', 'Live Doubt Clearance')}</span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => onSelectCourse(courses[0])}
-                  className="w-full py-3 bg-[#FF9933] text-black font-extrabold text-xs rounded-xl hover:bg-[#ffaa55] transition-all text-center block shadow-md shadow-orange-500/10"
-                >
-                  {t('ব্যাচের সম্পূর্ণ সিলেবাস ও ভর্তি হন', 'View Batch & Enroll Now')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. STATS BANNER */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-[#111111] text-white rounded-3xl p-8 sm:p-10 border border-neutral-800">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 text-center">
-            <div>
-              <p className="text-3xl sm:text-4xl font-black text-[#FF9933]">১,৫০০+</p>
-              <p className="text-xs text-neutral-400 mt-1">{t('বাংলা মাধ্যমের নিবন্ধিত শিক্ষার্থী', 'Enrolled Bengali Students')}</p>
-            </div>
-            <div>
-              <p className="text-3xl sm:text-4xl font-black text-white">৯৮%</p>
-              <p className="text-xs text-neutral-400 mt-1">{t('সাফল্যর হার ও কনসেপ্ট ক্লিয়ারিং', 'Success & Clarity Rate')}</p>
-            </div>
-            <div>
-              <p className="text-3xl sm:text-4xl font-black text-[#FF9933]">১২০+</p>
-              <p className="text-xs text-neutral-400 mt-1">{t('কনসেপ্ট ভিডিও ও ক্লাস রেকর্ডিং', 'Recorded Concept Lessons')}</p>
-            </div>
-            <div>
-              <p className="text-3xl sm:text-4xl font-black text-white">৪.৯ ★</p>
-              <p className="text-xs text-neutral-400 mt-1">{t('অভিভাবক ও শিক্ষার্থীর সন্তুষ্টি', 'Student & Parent Rating')}</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. CHOOSE YOUR PROGRAM (INITIAL 7 ACADEMIC COURSES/PROGRAMS) */}
-      <section id="programs" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 scroll-mt-20">
-        <div className="text-center max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-orange-100 text-orange-950 text-xs font-black uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5 text-[#FF9933]" />
-            <span>{t('একাডেমিক প্রোগ্রামসমূহ', 'Academic Programs')}</span>
-          </div>
-          <h2 className="text-3xl sm:text-4xl font-black text-[#111111]">
-            {t('Choose Your Program', 'Choose Your Program')}
-          </h2>
-          <p className="text-sm sm:text-base text-neutral-600 leading-relaxed">
-            {t(
-              'ফিজিক্স ফরওয়ার্ডের অধীনে বর্তমানে সুনির্দিষ্ট ৭টি উচ্চমান সম্পন্ন ফিজিক্স পাঠক্রম চালু রয়েছে—Class 9, Class 10, Class 11, Class 12, NEET, JEE Mains ও Foundation। প্রতিটি প্রোগ্রামে রয়েছে অধ্যায়ভিত্তিক সিলেবাস, কনসেপ্ট ক্লাস, প্রবলেম-সলভিং ও নির্ভরযোগ্য টেস্ট সিরিজ।',
-              'Choose from our seven specialized physics programs: Class 9, Class 10, Class 11, Class 12, NEET, JEE Mains, and Foundation with comprehensive concept classes, problem-solving, and regular tests.'
-            )}
-          </p>
-        </div>
-
-        {/* 7 Programs Responsive Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 items-stretch">
-          {activePrograms.map(prog => {
-            const matchedCourses = getProgramCourses(prog.id);
-            const hasOpenCourse = matchedCourses.some(c => c.enrollmentOpen !== false);
-            const IconComp = getProgramIcon(prog.icon);
-
-            return (
-              <div
-                key={prog.id}
-                className="bg-white rounded-3xl border-2 border-neutral-200 hover:border-[#FF9933] shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col justify-between overflow-hidden group"
-              >
-                <div>
-                  {/* Card Visual Header with Image & Icon */}
-                  <div className="relative h-44 overflow-hidden bg-neutral-900">
-                    <img
-                      src={prog.imageUrl || prog.bannerUrl || 'https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?auto=format&fit=crop&w=700&q=80'}
-                      alt={prog.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-90"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
-
-                    <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md text-white text-[11px] font-bold">
-                      <IconComp className="w-3.5 h-3.5 text-[#FF9933]" />
-                      <span>{prog.badge || prog.name}</span>
-                    </div>
-
-                    <div className="absolute top-3 right-3 text-xs font-black text-black bg-[#FF9933] px-2.5 py-0.5 rounded shadow-xs">
-                      {prog.duration || '12 Months'}
-                    </div>
-
-                    <div className="absolute bottom-3 left-3 right-3 text-white">
-                      <h3 className="text-xl font-black leading-tight text-white group-hover:text-[#FF9933] transition-colors drop-shadow-sm">
-                        {prog.name}
-                      </h3>
-                      <p className="text-xs font-semibold text-neutral-300 mt-0.5">
-                        {prog.nameBn}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Program Description & Hierarchy Path */}
-                  <div className="p-5 space-y-3">
-                    <p className="text-xs text-neutral-600 line-clamp-2 leading-relaxed">
-                      {prog.taglineBn || prog.descriptionBn || prog.description}
-                    </p>
-
-                    {/* Academic Hierarchy Flow Tag */}
-                    <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200/80 text-[10px] space-y-1">
-                      <span className="font-bold text-[#FF9933] uppercase tracking-wider block text-[9px]">
-                        {t('অ্যাকাডেমিক স্ট্রাকচার', 'Academic Hierarchy')}
-                      </span>
-                      <p className="font-mono text-neutral-700 truncate" title={prog.flowPath}>
-                        {prog.flowPath || `${prog.name} → ${prog.subject || 'Physics'} → Courses → Chapters → Lessons → Tests`}
-                      </p>
-                    </div>
-
-                    {/* Available Courses info */}
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-neutral-100">
-                      <span className="text-neutral-500 font-medium">
-                        {t('উপলব্ধ কোর্স:', 'Available Courses:')}
-                      </span>
-                      <span className="font-bold text-neutral-900 bg-orange-50 text-[#FF9933] px-2 py-0.5 rounded-md text-[11px]">
-                        {matchedCourses.length} {t('কোর্স', 'Course' + (matchedCourses.length === 1 ? '' : 's'))}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bottom Card Action Footer */}
-                <div className="p-5 pt-3 border-t border-neutral-100 bg-neutral-50/70 space-y-3">
-                  <div className="flex items-baseline justify-between">
-                    <div>
-                      <span className="text-[11px] text-neutral-400 block font-medium">
-                        {t('প্রোগ্রাম ফি', 'Program Fee')}
-                      </span>
-                      <span className="text-xl font-black text-[#111111]">
-                        ₹{prog.basePrice}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                      {t('সম্পূর্ণ সেশন', 'Full Access')}
+                    <span className="font-mono font-bold text-[#FF9933]">
+                      {upcomingLive?.subject || 'Physics'}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => handleProgramSelect(prog)}
-                      disabled={!hasOpenCourse && matchedCourses.length > 0}
-                      className={`w-full py-2.5 px-3 font-black text-xs rounded-xl transition-all shadow-xs flex items-center justify-center gap-1 text-center ${
-                        !hasOpenCourse && matchedCourses.length > 0
-                          ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
-                          : 'bg-[#FF9933] hover:bg-[#ffaa55] text-black'
-                      }`}
-                    >
-                      <span>
-                        {!hasOpenCourse && matchedCourses.length > 0
-                          ? t('ভর্তি বন্ধ', 'Closed')
-                          : t('এনরোল করো', 'Enroll Now')}
-                      </span>
-                      {(hasOpenCourse || matchedCourses.length === 0) && <ArrowRight className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      onClick={() => setProgramModal(prog)}
-                      className="w-full py-2.5 px-2 bg-white hover:bg-neutral-100 text-neutral-800 font-bold text-xs rounded-xl border border-neutral-300 transition-all text-center flex items-center justify-center gap-1"
-                    >
-                      <span>{t('এক্সপ্লোর', 'Explore')}</span>
-                      <ArrowRight className="w-3 h-3 text-neutral-500" />
-                    </button>
+                  <div className="relative rounded-2xl overflow-hidden mb-4 border border-neutral-200 dark:border-neutral-800 h-48 bg-neutral-950">
+                    {cms?.heroBannerImage ? (
+                      <img
+                        src={cms.heroBannerImage}
+                        alt="Physics Live Lecture"
+                        className="w-full h-48 object-cover"
+                      />
+                    ) : (
+                      <div
+                        className="w-full h-48 flex items-center justify-center"
+                        style={{
+                          background:
+                            'radial-gradient(circle at 75% 25%, rgba(255,153,51,0.34), transparent 55%), linear-gradient(135deg, #111111 0%, #1d1916 100%)'
+                        }}
+                      >
+                        <Atom className="w-20 h-20 text-[#FF9933]/30" />
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent flex items-end p-4">
+                      <div className="text-white">
+                        <p className="text-[11px] font-bold text-[#FF9933] uppercase">
+                          {upcomingLive?.chapterBn || upcomingLive?.chapter || t('ফিজিক্স সেশন', 'Physics Masterclass')}
+                        </p>
+                        <h3 className="text-sm font-bold">
+                          {upcomingLive?.titleBn || upcomingLive?.title || t('নতুন ব্যাচে ভর্তি চলছে', 'Live Interactive Doubt Clearing')}
+                        </h3>
+                      </div>
+                    </div>
                   </div>
+
+                  <div className="space-y-2 text-xs text-neutral-600 dark:text-neutral-300 mb-5">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Calendar className="w-4 h-4 text-[#FF9933]" />
+                        <span>
+                          {upcomingLive?.scheduledAt
+                            ? new Date(upcomingLive.scheduledAt).toLocaleString()
+                            : t('নিয়মিত সাপ্তাহিক ক্লাস', 'Scheduled Weekly')}
+                        </span>
+                      </span>
+                      <span className="font-semibold text-neutral-900 dark:text-white">
+                        {upcomingLive?.teacherName || facultyList[0]?.name || 'Subrata Acharya, M.Sc.'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-mono tabular-nums">
+                        <Clock className="w-4 h-4 text-[#FF9933]" />
+                        <span>{upcomingLive?.durationMinutes || 90} {t('মিনিট', 'Mins')}</span>
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                        {t('লাইভ ডাউট সলভ', 'Live Doubt Solving')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => (publicCourses[0] ? onExploreCourse?.(publicCourses[0]) || onSelectCourse(publicCourses[0]) : onOpenAuth())}
+                    className="w-full py-3 bg-[#FF9933] text-black font-extrabold text-xs rounded-xl hover:bg-[#ffaa55] transition-colors text-center"
+                  >
+                    {t('কোর্স ও সিলেবাস দেখুন', 'Explore Featured Course')}
+                  </button>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 4. FEATURED COURSES CATALOGUE */}
-      <section id="courses" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 scroll-mt-20">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-              {t('কোর্স ক্যাটালগ', 'Academic Course Catalogue')}
+            </div>
+          </div>
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-stats',
+      order: sectionOrder('sec-stats', 2),
+      element: (
+        <section key="sec-stats" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="bg-[#111111] text-white rounded-3xl p-7 sm:p-9 border border-neutral-800">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 text-center">
+              <div>
+                <p className="text-3xl sm:text-4xl font-black text-[#FF9933] tabular-nums">{activePrograms.length}</p>
+                <p className="text-xs text-neutral-400 mt-1">{t('সক্রিয় একাডেমিক প্রোগ্রাম', 'Active Academic Programs')}</p>
+              </div>
+              <div>
+                <p className="text-3xl sm:text-4xl font-black text-white tabular-nums">{publicCourses.length}</p>
+                <p className="text-xs text-neutral-400 mt-1">{t('প্রকাশিত কোর্স ক্যাটালগ', 'Published Courses')}</p>
+              </div>
+              <div>
+                <p className="text-3xl sm:text-4xl font-black text-[#FF9933] tabular-nums">
+                  {totalCurriculumLessons + (recordedClasses?.length || 0)}
+                </p>
+                <p className="text-xs text-neutral-400 mt-1">{t('মোট লেকচার ও রেকর্ডিং', 'Structured Lessons & Recordings')}</p>
+              </div>
+              <div>
+                <p className="text-3xl sm:text-4xl font-black text-white tabular-nums">{activeBatches.length}</p>
+                <p className="text-xs text-neutral-400 mt-1">{t('চলমান ও আসন্ন ব্যাচ', 'Active Learning Batches')}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )
+    },
+    {
+      id: 'sec-programs',
+      order: sectionOrder('sec-programs', 3),
+      element: isSectionEnabled('sec-programs') ? (
+        <section key="sec-programs" id="programs" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 scroll-mt-20">
+          <div className="text-center max-w-3xl mx-auto space-y-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF9933]">
+              {t('একাডেমিক প্রোগ্রামসমূহ', 'Academic Programs')}
             </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-900 mt-1">
-              {t('তোমার পছন্দের প্রোগ্রাম ও কোর্স নির্বাচন করো', 'Select Your Course & Batch')}
+            <h2 className="text-3xl sm:text-4xl font-black text-[#111111] dark:text-white">
+              {t('তোমার লক্ষ্য অনুযায়ী প্রোগ্রাম বেছে নাও', 'Choose Your Program')}
             </h2>
-            <p className="text-xs sm:text-sm text-neutral-500 mt-1">
-              {t('লাইভ ক্লাস, রেকর্ডেড লেকচার ও মক টেস্ট সিরিজ সহ সম্পূর্ণ পাঠক্রম', 'Complete Physics learning modules with live interactive & recorded archive')}
+            <p className="text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
+              {t(
+                `বর্তমানে ${activePrograms.length}টি গতিশীল প্রোগ্রাম চালু রয়েছে — প্রতিটি প্রোগ্রামে রয়েছে সিলেবাস, লাইভ ক্লাস, রেকর্ডেড লেকচার ও মূল্যায়ন।`,
+                `Explore ${activePrograms.length} dynamically configured academic tracks with structured syllabi, batches, and assessments.`
+              )}
             </p>
           </div>
 
-          {/* Program Filter Pills (No Board clutter!) */}
+          {activePrograms.length === 0 ? (
+            <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-700 p-10 text-center text-xs text-neutral-500 dark:text-neutral-400">
+              {t('কোনো সক্রিয় প্রোগ্রাম পাওয়া যায়নি।', 'No active public programs are published right now.')}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 items-stretch">
+              {activePrograms.map(prog => {
+                const matchedCourses = getProgramCourses(prog.id);
+                const hasOpenCourse = matchedCourses.some(c => c.enrollmentOpen !== false);
+                const IconComp = getProgramIcon(prog.icon);
+
+                return (
+                  <article
+                    key={prog.id}
+                    className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 hover:border-[#FF9933] shadow-xs hover:shadow-xl transition-all flex flex-col justify-between overflow-hidden group"
+                  >
+                    <div>
+                      <div
+                        onClick={() => handleProgramExplore(prog)}
+                        className="relative h-40 overflow-hidden bg-neutral-900 cursor-pointer"
+                      >
+                        {(prog.imageUrl || prog.bannerUrl) ? (
+                          <img
+                            src={prog.imageUrl || prog.bannerUrl}
+                            alt={prog.name}
+                            className="w-full h-full object-cover opacity-90"
+                          />
+                        ) : (
+                          <div
+                            className="w-full h-full flex items-center justify-center"
+                            style={{
+                              background:
+                                'radial-gradient(circle at 80% 20%, rgba(255,153,51,0.3), transparent 55%), linear-gradient(135deg, #111111 0%, #1c1917 100%)'
+                            }}
+                          >
+                            <IconComp className="w-14 h-14 text-[#FF9933]/30" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
+                        <div className="absolute top-3 left-3 right-3 flex items-center justify-between text-[11px] font-bold">
+                          <span className="text-[#FF9933] uppercase">{prog.badge || prog.category}</span>
+                          <span className="text-neutral-200 font-mono">{prog.duration || '12 Months'}</span>
+                        </div>
+                        <div className="absolute bottom-3 left-4 right-4 text-white">
+                          <h3 className="text-xl font-black leading-tight group-hover:text-[#FF9933] transition-colors">
+                            {prog.name}
+                          </h3>
+                          <p className="text-xs font-semibold text-neutral-300 mt-0.5">{prog.nameBn}</p>
+                        </div>
+                      </div>
+
+                      <div className="p-5 space-y-3">
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400 line-clamp-2 leading-relaxed">
+                          {t(prog.taglineBn || prog.descriptionBn || prog.description, prog.tagline || prog.description)}
+                        </p>
+
+                        <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200/80 dark:border-neutral-700 text-[10px] space-y-0.5">
+                          <span className="font-bold text-[#FF9933] uppercase tracking-wider block text-[9px]">
+                            {t('একাডেমিক হায়ারার্কি', 'Curriculum Structure')}
+                          </span>
+                          <p className="font-mono text-neutral-700 dark:text-neutral-300 truncate" title={prog.flowPath}>
+                            {prog.flowPath || `${prog.name} → ${prog.subject || 'Physics'} → Courses → Chapters`}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs pt-1 border-t border-neutral-100 dark:border-neutral-800">
+                          <span className="text-neutral-600 dark:text-neutral-300 font-semibold truncate">
+                            {prog.subject || 'Physics'}
+                          </span>
+                          <span className="font-bold text-[#FF9933] font-mono tabular-nums shrink-0">
+                            {matchedCourses.length} {t('কোর্স', matchedCourses.length === 1 ? 'Course' : 'Courses')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-5 pt-3 border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/60 space-y-3">
+                      <div className="flex items-baseline justify-between">
+                        <div>
+                          <span className="text-[11px] text-neutral-400 block font-medium">{t('প্রোগ্রাম ফি', 'Program Fee')}</span>
+                          <span className="text-xl font-black text-[#111111] dark:text-white font-mono tabular-nums">
+                            ₹{prog.basePrice ?? matchedCourses[0]?.price ?? 0}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          {t('সম্পূর্ণ সেশন', 'Full Session')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const openCourse = matchedCourses.find(c => c.enrollmentOpen !== false);
+                            if (openCourse) onSelectCourse(openCourse);
+                            else handleProgramExplore(prog);
+                          }}
+                          disabled={!hasOpenCourse && matchedCourses.length > 0}
+                          className={`w-full py-2.5 px-3 font-black text-xs rounded-xl transition-colors flex items-center justify-center gap-1 ${
+                            !hasOpenCourse && matchedCourses.length > 0
+                              ? 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                              : 'bg-[#FF9933] hover:bg-[#ffaa55] text-black'
+                          }`}
+                        >
+                          <span>
+                            {!hasOpenCourse && matchedCourses.length > 0 ? t('ভর্তি বন্ধ', 'Closed') : t('এনরোল', 'Enroll')}
+                          </span>
+                          {(hasOpenCourse || matchedCourses.length === 0) && <ArrowRight className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleProgramExplore(prog)}
+                          className="w-full py-2.5 px-2 bg-white dark:bg-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 font-bold text-xs rounded-xl border border-neutral-300 dark:border-neutral-700 transition-colors flex items-center justify-center gap-1"
+                        >
+                          <span>{t('বিস্তারিত', 'Program Page')}</span>
+                          <ArrowRight className="w-3 h-3 text-neutral-500 dark:text-neutral-400" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-courses',
+      order: sectionOrder('sec-courses', 4),
+      element: isSectionEnabled('sec-courses') ? (
+        <section key="sec-courses" id="courses" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 scroll-mt-20">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div>
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF9933]">
+                {t('কোর্স ক্যাটালগ', 'Course Discovery')}
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white mt-1">
+                {t('সকল প্রকাশিত কোর্স ও পাঠক্রম', 'Browse All Published Courses')}
+              </h2>
+              <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+                {t('সার্চ, প্রোগ্রাম ও মূল্য অনুযায়ী কোর্স ফিল্টার করুন এবং ফ্রি প্রিভিউ দেখুন', 'Search, filter by program or price tier, inspect syllabus chapters, and enroll')}
+              </p>
+            </div>
+
+            {/* Search, Price Filter & Sort Bar */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={courseSearch}
+                  onChange={e => setCourseSearch(e.target.value)}
+                  placeholder={t('কোর্স বা শিক্ষক খুঁজুন...', 'Search courses or teacher...')}
+                  className="pl-8 pr-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white focus:outline-none focus:border-[#FF9933] w-52"
+                />
+              </div>
+
+              <select
+                value={priceFilter}
+                onChange={e => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
+                aria-label={t('মূল্য ফিল্টার', 'Filter by price')}
+                className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:outline-none focus:border-[#FF9933]"
+              >
+                <option value="all">{t('সকল মূল্য', 'All Prices')}</option>
+                <option value="free">{t('বিনামূল্যে (Free)', 'Free Courses')}</option>
+                <option value="paid">{t('পেইড কোর্স', 'Paid Courses')}</option>
+              </select>
+
+              <select
+                value={courseSort}
+                onChange={e => setCourseSort(e.target.value as 'order' | 'price_asc' | 'price_desc')}
+                aria-label={t('ক্রম নির্ধারণ', 'Sort courses')}
+                className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:outline-none focus:border-[#FF9933]"
+              >
+                <option value="order">{t('সুপারিশকৃত', 'Recommended Order')}</option>
+                <option value="price_asc">{t('ফি: কম থেকে বেশি', 'Price: Low to High')}</option>
+                <option value="price_desc">{t('ফি: বেশি থেকে কম', 'Price: High to Low')}</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Program Tabs */}
           <div className="flex flex-wrap gap-2">
             <button
+              type="button"
               onClick={() => setSelectedProgramId('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
                 selectedProgramId === 'all'
-                  ? 'bg-[#111111] text-white shadow-xs'
-                  : 'bg-white text-neutral-700 border border-neutral-300 hover:bg-neutral-50'
+                  ? 'bg-[#111111] dark:bg-neutral-800 text-white border border-neutral-800 dark:border-neutral-700'
+                  : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border border-neutral-300 dark:border-neutral-700 hover:border-[#FF9933]'
               }`}
             >
-              {t('সকল প্রোগ্রাম (All)', 'All Programs')}
+              {t('সকল প্রোগ্রাম', 'All Programs')}
             </button>
             {activePrograms.map(p => (
               <button
                 key={p.id}
+                type="button"
                 onClick={() => setSelectedProgramId(p.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
                   selectedProgramId === p.id
-                    ? 'bg-[#FF9933] text-black shadow-xs'
-                    : 'bg-white text-neutral-700 border border-neutral-300 hover:bg-neutral-50'
+                    ? 'bg-[#FF9933] text-black'
+                    : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border border-neutral-300 dark:border-neutral-700 hover:border-[#FF9933]'
                 }`}
               >
                 {p.name}
               </button>
             ))}
           </div>
-        </div>
 
-        {/* Course Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredCourses.map(course => {
-            const parentProgram = programs.find(p => p.id === course.programId);
-            const lessonCount =
-              course.totalLessons ||
-              (course.syllabus || []).reduce((acc, ch) => acc + (ch.lessons?.length || 0), 0);
-            const isClosed = course.enrollmentOpen === false;
-            return (
-              <div
-                key={course.id}
-                className="bg-white rounded-2xl border border-neutral-200 overflow-hidden shadow-xs hover:shadow-xl hover:border-[#FF9933]/50 transition-all flex flex-col justify-between"
+          {filteredCourses.length === 0 ? (
+            <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-700 p-10 text-center space-y-3">
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                {t('নির্বাচিত ফিল্টারে কোনো কোর্স পাওয়া যায়নি।', 'No published courses match the selected filters.')}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedProgramId('all');
+                  setPriceFilter('all');
+                  setCourseSearch('');
+                }}
+                className="px-4 py-2 rounded-xl bg-[#FF9933] text-black text-xs font-bold"
               >
-                <div>
-                  <div className="relative h-44 overflow-hidden">
-                    <img
-                      src={course.banner || course.thumbnail}
-                      alt={course.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="absolute top-3 left-3 bg-[#111111]/90 backdrop-blur-xs text-white text-[11px] font-black px-2.5 py-1 rounded-lg">
-                      {parentProgram ? parentProgram.name : 'Physics Forward'}
-                    </div>
-                    <div className="absolute top-3 right-3 bg-[#FF9933] text-black text-[11px] font-extrabold px-2 py-0.5 rounded shadow-xs">
-                      {course.duration}
-                    </div>
-                  </div>
+                {t('ফিল্টার রিসেট করুন', 'Clear Filters')}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {filteredCourses.map(course => {
+                const parentProgram = programs.find(p => p.id === course.programId);
+                const lessonCount =
+                  course.totalLessons ||
+                  (course.syllabus || []).reduce((acc, ch) => acc + (ch.lessons?.length || 0), 0);
+                const previewCount = (course.syllabus || []).reduce(
+                  (acc, ch) => acc + (ch.lessons || []).filter(l => l.isFreePreview).length,
+                  0
+                );
+                const discountPct =
+                  course.originalPrice > course.price && course.originalPrice > 0
+                    ? Math.round(((course.originalPrice - course.price) / course.originalPrice) * 100)
+                    : 0;
+                const isClosed = course.enrollmentOpen === false;
 
-                  <div className="p-5 space-y-3">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-neutral-500">
-                      <span className="text-[#FF9933] uppercase">{course.subject || 'Physics'}</span>
-                      <span>
-                        {(course.syllabus || []).length} {t('অধ্যায়', 'Ch')} · {lessonCount} {t('লেকচার', 'Lessons')}
-                      </span>
+                return (
+                  <article
+                    key={course.id}
+                    className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-xs hover:shadow-xl hover:border-[#FF9933]/60 transition-all flex flex-col justify-between"
+                  >
+                    <div>
+                      <div
+                        onClick={() => onExploreCourse?.(course)}
+                        className="relative h-44 overflow-hidden cursor-pointer bg-neutral-900 group"
+                      >
+                        {(course.banner || course.thumbnail) ? (
+                          <img
+                            src={course.banner || course.thumbnail}
+                            alt={course.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="w-full h-full flex items-center justify-center"
+                            style={{
+                              background:
+                                'radial-gradient(circle at 80% 25%, rgba(255,153,51,0.32), transparent 55%), linear-gradient(135deg, #111111 0%, #1e1b18 100%)'
+                            }}
+                          >
+                            <Atom className="w-16 h-16 text-[#FF9933]/30" />
+                          </div>
+                        )}
+                        <div className="absolute top-3 left-3 right-3 flex items-center justify-between text-[11px] font-bold">
+                          <span className="bg-black/80 text-white px-2.5 py-1 rounded-lg">
+                            {parentProgram ? parentProgram.name : 'PHYSICS FORWARD'}
+                          </span>
+                          <span className="bg-[#FF9933] text-black px-2 py-0.5 rounded font-mono">
+                            {course.duration}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-5 space-y-3">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-neutral-500 dark:text-neutral-400">
+                          <span className="text-[#FF9933] uppercase">{course.subject || 'Physics'}</span>
+                          <span className="font-mono tabular-nums">
+                            {(course.syllabus || []).length} {t('অধ্যায়', 'Ch')} · {lessonCount} {t('লেকচার', 'Lessons')}
+                            {previewCount > 0 ? ` · ${previewCount} ${t('ফ্রি', 'Free')}` : ''}
+                          </span>
+                        </div>
+
+                        <h3
+                          onClick={() => onExploreCourse?.(course)}
+                          className="text-base font-bold text-neutral-900 dark:text-white line-clamp-2 cursor-pointer hover:text-[#FF9933] transition-colors"
+                        >
+                          {t(course.titleBn || course.title, course.title)}
+                        </h3>
+
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400 line-clamp-2 leading-relaxed">
+                          {t(
+                            course.shortDescriptionBn || course.descriptionBn || course.description,
+                            course.shortDescription || course.description
+                          )}
+                        </p>
+
+                        {course.facultyName && (
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-medium">
+                            {t('শিক্ষক:', 'Faculty:')}{' '}
+                            <span className="text-neutral-800 dark:text-neutral-200 font-semibold">{course.facultyName}</span>
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <h3 className="text-base font-bold text-neutral-900 line-clamp-2">
-                      {course.titleBn || course.title}
+
+                    <div className="p-5 pt-3 border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-950/60 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-black text-neutral-900 dark:text-white font-mono tabular-nums">
+                            {course.isFree || course.price === 0 ? t('বিনামূল্যে', 'FREE') : `₹${course.price}`}
+                          </span>
+                          {course.originalPrice > course.price && (
+                            <span className="text-xs text-neutral-400 line-through font-mono tabular-nums">
+                              ₹{course.originalPrice}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold uppercase tracking-wider">
+                          {discountPct > 0 ? `${discountPct}% OFF` : t('সম্পূর্ণ সেশন ফি', 'Complete Session')}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onExploreCourse && (
+                          <button
+                            type="button"
+                            onClick={() => onExploreCourse(course)}
+                            className="px-3 py-2 font-bold text-xs rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 hover:border-[#FF9933] transition-colors whitespace-nowrap"
+                          >
+                            {t('সিলেবাস', 'Syllabus')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => !isClosed && onSelectCourse(course)}
+                          disabled={isClosed}
+                          className={`px-3.5 py-2 font-bold text-xs rounded-xl transition-colors flex items-center gap-1 whitespace-nowrap ${
+                            isClosed
+                              ? 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                              : 'bg-[#FF9933] text-black hover:bg-[#ffaa55]'
+                          }`}
+                        >
+                          <span>{isClosed ? t('ভর্তি বন্ধ', 'Closed') : t('এনরোল', 'Enroll')}</span>
+                          {!isClosed && <ArrowRight className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-batches',
+      order: sectionOrder('sec-batches', 5),
+      element:
+        isSectionEnabled('sec-batches') && (activeBatches.length > 0 || upcomingPublicLive.length > 0) ? (
+          <section key="sec-batches" id="batches" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 scroll-mt-20">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF9933]">
+                  {t('ব্যাচ ও লাইভ সময়সূচী', 'Active Batches & Live Schedule')}
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white mt-1">
+                  {t('চলমান ও আসন্ন ব্যাচসমূহ', 'Ongoing Batches & Upcoming Live Sessions')}
+                </h2>
+              </div>
+              <span className="text-xs font-mono font-bold text-neutral-500 dark:text-neutral-400 tabular-nums">
+                {activeBatches.length} {t('ব্যাচ', 'Batches')} · {upcomingPublicLive.length} {t('লাইভ সেশন', 'Upcoming Live')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {activeBatches.slice(0, 4).map(batch => {
+                  const matchedCourse = publicCourses.find(c => c.id === batch.courseId || c.programId === batch.programId);
+                  return (
+                    <div
+                      key={batch.id}
+                      className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-bold">
+                          <span className="text-[#FF9933] uppercase">{batch.status}</span>
+                          <span className="font-mono text-neutral-500 dark:text-neutral-400 tabular-nums">
+                            {batch.enrolledCount}/{batch.capacity}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-extrabold text-neutral-900 dark:text-white">
+                          {t(batch.nameBn || batch.name, batch.name)}
+                        </h3>
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                          {t(batch.scheduleBn || batch.schedule, batch.schedule)}
+                          {batch.classTiming ? ` · ${batch.classTiming}` : ''}
+                        </p>
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {t('শিক্ষক:', 'Faculty:')} <span className="font-semibold text-neutral-800 dark:text-neutral-200">{batch.teacherName}</span>
+                        </p>
+                      </div>
+
+                      {matchedCourse && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectCourse(matchedCourse)}
+                          className="w-full py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-[#FF9933] hover:text-black text-neutral-900 dark:text-white font-bold text-xs transition-colors"
+                        >
+                          {t('ব্যাচে ভর্তি হোন', 'Join Batch')}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="lg:col-span-5 bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
+                <h3 className="text-sm font-black text-neutral-900 dark:text-white flex items-center gap-2">
+                  <Video className="w-4 h-4 text-[#FF9933]" />
+                  <span>{t('আসন্ন লাইভ ক্লাস রুটিন', 'Upcoming Live Timetable')}</span>
+                </h3>
+                {upcomingPublicLive.length === 0 ? (
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('পরবর্তী লাইভ ক্লাস সময়সূচী শীঘ্রই আপডেট হবে।', 'Live timetable updates automatically once teachers schedule sessions.')}
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {upcomingPublicLive.map(lc => (
+                      <div
+                        key={lc.id}
+                        className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-neutral-900 dark:text-white truncate">
+                            {t(lc.titleBn || lc.title, lc.title)}
+                          </span>
+                          <span className="text-[11px] font-mono font-bold text-[#FF9933] uppercase shrink-0">
+                            {lc.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {lc.teacherName} · {new Date(lc.scheduledAt).toLocaleString()} · {lc.durationMinutes}m
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : null
+    },
+    {
+      id: 'sec-why',
+      order: sectionOrder('sec-why', 6),
+      element: isSectionEnabled('sec-why') ? (
+        <section key="sec-why" className="bg-neutral-100/70 dark:bg-neutral-900/50 py-14 border-y border-neutral-200 dark:border-neutral-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
+                {t('কেন ফিজিক্স ফরওয়ার্ড?', 'Why PHYSICS FORWARD?')}
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
+                {t('ধারাবাহিক ও বিজ্ঞানসম্মত শিক্ষণ পদ্ধতি', 'Structured Conceptual Mastery')}
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              {whyItems.map((item, idx) => {
+                const IconEl =
+                  item.icon === 'video' ? Video : item.icon === 'filecheck' ? FileCheck : item.icon === 'bookopen' ? BookOpen : Atom;
+                const badgeStyles = [
+                  'bg-orange-100 dark:bg-orange-950/60 text-[#FF9933]',
+                  'bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400',
+                  'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400',
+                  'bg-purple-100 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400'
+                ][idx % 4];
+                return (
+                  <div
+                    key={item.id || idx}
+                    className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-3"
+                  >
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${badgeStyles}`}>
+                      <IconEl className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-base font-bold text-neutral-900 dark:text-white">
+                      {t(item.titleBn || item.title, item.title)}
                     </h3>
-                    <p className="text-xs text-neutral-600 line-clamp-2 leading-relaxed">
-                      {course.descriptionBn || course.description}
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                      {t(item.descBn || item.desc, item.desc)}
                     </p>
-                    {course.facultyName && (
-                      <p className="text-[11px] text-neutral-500 font-medium">
-                        {t('শিক্ষক:', 'Faculty:')} <span className="text-neutral-800 font-semibold">{course.facultyName}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-about',
+      order: sectionOrder('sec-about', 7),
+      element: isSectionEnabled('sec-about') ? (
+        <section key="sec-about" id="about" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-20 space-y-8">
+          <div className="bg-white dark:bg-neutral-900 rounded-3xl p-7 sm:p-10 border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-8">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-neutral-100 dark:border-neutral-800 pb-6">
+              <div className="space-y-2 max-w-2xl">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF9933] flex items-center gap-1.5">
+                  <Users className="w-4 h-4" />
+                  <span>{t(cms?.aboutTitleBn || 'আমাদের অভিজ্ঞ শিক্ষকমণ্ডলী', cms?.aboutTitle || 'Meet Our Expert Faculty')}</span>
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
+                  {t('মেন্টর ও ফিজিক্স ফ্যাকাল্টি দল', 'Faculty & Mentorship Team')}
+                </h2>
+                <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                  {cms?.aboutText ||
+                    t(
+                      '“পদার্থবিজ্ঞান মুখস্থ করার বিষয় নয়; এটি প্রকৃতির নিয়মকে বোঝার আনন্দ। নিয়মিত অধ্যায়ভিত্তিক অনুশীলন ও ব্যক্তিগত গাইডেন্সের মাধ্যমে শিক্ষার্থীদের আত্মবিশ্বাসী করে তোলাই আমাদের লক্ষ্য।”',
+                      '“Physics is not meant to be memorized; it is the joy of discovering how nature operates. Through structured problem-solving and direct mentorship, conceptual mastery becomes natural.”'
+                    )}
+                </p>
+              </div>
+              <span className="text-xs font-mono font-bold text-neutral-500 dark:text-neutral-400 shrink-0 tabular-nums">
+                {facultyList.length} {t('জন শিক্ষক', 'Active Mentors')}
+              </span>
+            </div>
+
+            {facultyList.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {facultyList.map(member => (
+                  <div
+                    key={member.id}
+                    className="p-5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 space-y-3"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-14 h-14 rounded-2xl bg-[#111111] text-[#FF9933] font-black text-lg flex items-center justify-center shrink-0 overflow-hidden border border-[#FF9933]/30">
+                        {member.avatar ? (
+                          <img src={member.avatar} alt={member.name} className="w-full h-full object-cover" />
+                        ) : (
+                          member.name
+                            .split(' ')
+                            .map(n => n[0])
+                            .slice(0, 2)
+                            .join('')
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold text-neutral-900 dark:text-white truncate">{member.name}</h3>
+                        <p className="text-xs font-semibold text-[#FF9933] truncate">
+                          {member.qualification || member.roleTitle || 'Physics Faculty'}
+                        </p>
+                        {member.experience && (
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{member.experience}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {(member.bio || member.bioBn) && (
+                      <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-3">
+                        {t(member.bioBn || member.bio || '', member.bio || member.bioBn || '')}
                       </p>
                     )}
 
-                    <div className="space-y-1.5 pt-2 border-t border-neutral-100">
-                      {course.featuresBn?.slice(0, 2).map((feat, i) => (
-                        <div key={i} className="flex items-center gap-1.5 text-xs text-neutral-700">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#FF9933] shrink-0" />
-                          <span className="truncate">{feat}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-5 pt-3 border-t border-neutral-100 bg-neutral-50/50 flex items-center justify-between">
-                  <div>
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-lg font-black text-neutral-900">
-                        {course.isFree || course.price === 0 ? t('বিনামূল্যে', 'FREE') : `₹${course.price}`}
+                    <div className="pt-2 border-t border-neutral-200/70 dark:border-neutral-700 text-[11px] text-neutral-500 dark:text-neutral-400 flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-neutral-800 dark:text-neutral-200">
+                        {(member.assignedSubjectNames || ['Physics']).join(', ')}
                       </span>
-                      {course.originalPrice > course.price && (
-                        <span className="text-xs text-neutral-400 line-through">₹{course.originalPrice}</span>
-                      )}
+                      {member.teachingSchedule && <span className="shrink-0">{member.teachingSchedule}</span>}
                     </div>
-                    <span className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider">
-                      {t('সম্পূর্ণ সেশন ফি', 'Complete Session Fee')}
-                    </span>
                   </div>
-
-                  <button
-                    onClick={() => !isClosed && onSelectCourse(course)}
-                    disabled={isClosed}
-                    className={`px-4 py-2 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 shadow-xs ${
-                      isClosed
-                        ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
-                        : 'bg-[#FF9933] text-black hover:bg-[#ffaa55]'
-                    }`}
-                  >
-                    <span>{isClosed ? t('ভর্তি বন্ধ', 'Enrollment Closed') : t('এনরোল করো', 'Enroll Now')}</span>
-                    {!isClosed && <ArrowRight className="w-3.5 h-3.5" />}
-                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div className="bg-neutral-50 dark:bg-neutral-800 p-4 rounded-xl border border-neutral-200 dark:border-neutral-700">
+                  <p className="font-bold text-neutral-900 dark:text-white">{t('অধ্যায়ভিত্তিক ডাউট সমাধান', 'Chapterwise Doubt Support')}</p>
+                  <p className="text-neutral-500 dark:text-neutral-400 mt-1">{t('লাইভ ক্লাস ও কমিউনিটিতে', 'Interactive Q&A with mentors')}</p>
+                </div>
+                <div className="bg-neutral-50 dark:bg-neutral-800 p-4 rounded-xl border border-neutral-200 dark:border-neutral-700">
+                  <p className="font-bold text-neutral-900 dark:text-white">{t('গাণিতিক স্পেশাল ক্লাস', 'Numerical Masterclasses')}</p>
+                  <p className="text-neutral-500 dark:text-neutral-400 mt-1">{t('শর্টকাট ও বোর্ড-স্তরের সমাধান', 'Exam-focused numerical drills')}</p>
+                </div>
+                <div className="bg-neutral-50 dark:bg-neutral-800 p-4 rounded-xl border border-neutral-200 dark:border-neutral-700">
+                  <p className="font-bold text-neutral-900 dark:text-white">{t('যাচাইকৃত নোটস', 'Verified Study Notes')}</p>
+                  <p className="text-neutral-500 dark:text-neutral-400 mt-1">{t('বাংলা ও ইংরেজি প্রিন্ট-রেডি', 'Print-ready chapter handouts')}</p>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      </section>
+            )}
 
-      {/* 5. WHY CHOOSE PHYSICS FORWARD */}
-      <section className="bg-neutral-100/70 py-16 border-y border-neutral-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            {/* About Section Social Strip */}
+            {(() => {
+              const aboutChannels = (
+                effectiveSettings?.socialChannels && effectiveSettings.socialChannels.length > 0
+                  ? effectiveSettings.socialChannels
+                  : OFFICIAL_SOCIAL_CHANNELS
+              )
+                .filter(c => c.enabled !== false && c.placements?.aboutPage !== false)
+                .sort((a, b) => (a.order || 99) - (b.order || 99));
+
+              if (aboutChannels.length === 0) return null;
+
+              return (
+                <div className="pt-6 border-t border-neutral-100 dark:border-neutral-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
+                      {t(`ফলো করুন ${brandName}`, `Follow ${brandName}`)}
+                    </h3>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      {t('আমাদের অফিসিয়াল সোশ্যাল মিডিয়া ও কমিউনিটি প্ল্যাটফর্মে যুক্ত হোন', 'Stay updated via our official YouTube, WhatsApp, Telegram & social handles')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {aboutChannels.map(ch => {
+                      const cleanUrl = safeHref(ch.url);
+                      if (!cleanUrl) return null;
+                      return (
+                        <a
+                          key={ch.id}
+                          href={cleanUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-800 hover:bg-orange-50 dark:hover:bg-neutral-700 border border-neutral-200 dark:border-neutral-700 hover:border-[#FF9933]/50 text-xs font-bold text-neutral-800 dark:text-neutral-100 transition-colors"
+                        >
+                          <SocialPlatformIcon platformId={ch.id} size={18} />
+                          <span>{ch.platform}</span>
+                          <ExternalLink className="w-3 h-3 text-neutral-400" />
+                        </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-resources',
+      order: sectionOrder('sec-resources', 8),
+      element:
+        publicResources.length > 0 || publicAnnouncements.length > 0 ? (
+          <section key="sec-resources" id="resources" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 scroll-mt-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-7 bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-lg font-black text-neutral-900 dark:text-white">
+                      {t('উন্মুক্ত ফর্মুলা শিট ও নমুনা নোটস', 'Public Study Resources & Formula Sheets')}
+                    </h3>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      {t('সবার জন্য উন্মুক্ত ফ্রি ফর্মুলা ও নমুনা পিডিএফ', 'Open-access reference PDFs and solved notes')}
+                    </p>
+                  </div>
+                  {resourceToast && (
+                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">{resourceToast}</span>
+                  )}
+                </div>
+
+                {publicResources.length === 0 ? (
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('সম্পূর্ণ মেটেরিয়াল অ্যাক্সেস করতে স্টুডেন্ট পোর্টালে লগইন করুন।', 'Sign in to access full course materials inside the Student Portal.')}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {publicResources.map(mat => (
+                      <div
+                        key={mat.id}
+                        className="p-3.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 text-xs space-y-0.5">
+                          <span className="text-[10px] font-bold uppercase text-[#FF9933] block">
+                            {mat.subject} · {mat.fileSize}
+                          </span>
+                          <p className="font-bold text-neutral-900 dark:text-white truncate">
+                            {t(mat.titleBn || mat.title, mat.title)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await api.downloadMaterial(mat.id, `${mat.title || mat.id}.pdf`);
+                              setResourceToast(t('ডাউনলোড শুরু হয়েছে', 'Downloaded'));
+                              setTimeout(() => setResourceToast(null), 2500);
+                            } catch {
+                              setResourceToast(t('ডাউনলোড ব্যর্থ হয়েছে', 'Download failed'));
+                            }
+                          }}
+                          className="p-2 rounded-lg bg-[#FF9933] text-black hover:bg-[#ffaa55] shrink-0"
+                          title={t('ডাউনলোড করুন', 'Download PDF')}
+                        >
+                          <Download className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-5 bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-6 space-y-4">
+                <h3 className="text-lg font-black text-neutral-900 dark:text-white flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#FF9933]" />
+                  <span>{t('সাম্প্রতিক ঘোষণা ও বিজ্ঞপ্তি', 'Latest Announcements')}</span>
+                </h3>
+                {publicAnnouncements.length === 0 ? (
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('কোনো নতুন পাবলিক নোটিশ নেই।', 'No public announcements posted yet.')}
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {publicAnnouncements.map(ann => (
+                      <div
+                        key={ann.id}
+                        className="p-3.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-neutral-900 dark:text-white">
+                            {t(ann.titleBn || ann.title, ann.title)}
+                          </span>
+                          <span className="text-[10px] font-mono text-neutral-500 dark:text-neutral-400 shrink-0">
+                            {new Date(ann.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                          {t(ann.messageBn || ann.message, ann.message)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : null
+    },
+    {
+      id: 'sec-testimonials',
+      order: sectionOrder('sec-testimonials', 9),
+      element: isSectionEnabled('sec-testimonials') ? (
+        <section key="sec-testimonials" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           <div className="text-center max-w-2xl mx-auto space-y-2">
             <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-              {t('কেন ফিজিক্স ফরওয়ার্ড?', 'Why PHYSICS FORWARD?')}
+              {t('শিক্ষার্থী ও অভিভাবকদের মতামত', 'Student & Parent Testimonials')}
             </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-900">
-              {t('বাংলা মাধ্যমের শিক্ষার্থীদের জন্য আদর্শ শিক্ষণ পদ্ধতি', 'Engineered for Bengali Medium Success')}
+            <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
+              {t('ফিজিক্স ফরওয়ার্ডের সাথে সাফল্যের গল্প', 'Real Stories of Progress')}
             </h2>
-            <p className="text-xs sm:text-sm text-neutral-600">
-              {t('মুখস্থ নয়, গভীরভাবে পদার্থবিজ্ঞানের নিয়ম ও যুক্তি অনুধাবন করো', 'Pure conceptual clarity instead of rote memorization')}
-            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-orange-100 flex items-center justify-center text-[#FF9933]">
-                <Atom className="w-6 h-6" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {(cms?.testimonials && cms.testimonials.length > 0
+              ? cms.testimonials
+              : [
+                  {
+                    id: 't1',
+                    name: 'Souvik Giri',
+                    exam: 'Madhyamik Candidate (Purba Medinipur)',
+                    score: '94/100',
+                    text: '“The live sessions simplified every electricity numerical, helping me score 94 in Madhyamik Physical Science.”',
+                    textBn: '“চলতড়িৎ আর আলোর অঙ্ক নিয়ে আগে খুব ভয় পেতাম। ফিজিক্স ফরওয়ার্ডের লাইভ ক্লাসে স্টেপ বাই স্টেপ সমাধান শেখায় আমার ৯৪ নম্বর এসেছে।”'
+                  },
+                  {
+                    id: 't2',
+                    name: 'Priyanka Maiti',
+                    exam: 'Class 11 Science (Tamluk)',
+                    score: 'Top Ranker',
+                    text: '“Calculus in Kinematics felt difficult initially. Re-watching recorded classes gave me complete clarity.”',
+                    textBn: '“উচ্চমাধ্যমিক ফিজিক্সে ক্যালকুলাস প্রয়োগ করে গতিসূত্র প্রতিষ্ঠা রেকর্ডেড ক্লাস দেখে একদম পরিষ্কার হয়ে গেছে।”'
+                  },
+                  {
+                    id: 't3',
+                    name: 'Debabrata Das (Guardian)',
+                    exam: 'Contai Model School Parent',
+                    score: 'Verified Parent',
+                    text: '“Detailed mock test reports and direct teacher accessibility keep students consistent.”',
+                    textBn: '“নিয়মিত মক টেস্টের ফলাফল ও পারফরম্যান্স রিপোর্ট পাওয়া যায়। সরাসরি শিক্ষকদের সাথে যোগাযোগ করা সহজ।”'
+                  }
+                ]
+            ).map((tm, idx) => (
+              <div
+                key={tm.id || idx}
+                className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-4"
+              >
+                <div className="flex items-center gap-1 text-amber-400">★★★★★</div>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed italic">
+                  {t(tm.textBn || tm.text, tm.text)}
+                </p>
+                <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="font-bold text-neutral-900 dark:text-white">{tm.name}</p>
+                    <p className="text-neutral-500 dark:text-neutral-400">{tm.exam}</p>
+                  </div>
+                  <span className="text-emerald-700 dark:text-emerald-400 font-bold">{tm.score}</span>
+                </div>
               </div>
-              <h3 className="text-base font-bold text-neutral-900">
-                {t('মাতৃভাষায় স্পষ্ট ধারণা', 'Native Bengali Explanations')}
-              </h3>
-              <p className="text-xs text-neutral-600 leading-relaxed">
-                {t('জটিল সূত্র ও ফিজিক্সের নিয়মগুলোকে বাংলা উদাহরণ দিয়ে সহজভাবে বোঝানো হয় যাতে ভীতি দূর হয়।', 'Complex physical phenomena explained with relatable regional analogies to eliminate fear of science.')}
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-100 flex items-center justify-center text-blue-600">
-                <Video className="w-6 h-6" />
-              </div>
-              <h3 className="text-base font-bold text-neutral-900">
-                {t('ইন্টারঅ্যাক্টিভ লাইভ ও রেকর্ডেড', 'Live & Recorded Lectures')}
-              </h3>
-              <p className="text-xs text-neutral-600 leading-relaxed">
-                {t('সরাসরি প্রশ্নোত্তরের লাইভ ক্লাস এবং পরবর্তীতে যতবার খুশি রিভিশনের জন্য আনলিমিটেড রেকর্ডিং ব্যাকআপ।', 'Live real-time query resolution and unlimited recorded review available 24x7.')}
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-600">
-                <FileCheck className="w-6 h-6" />
-              </div>
-              <h3 className="text-base font-bold text-neutral-900">
-                {t('অনলাইন টাইমড মক টেস্ট', 'Online Timed Mock Tests')}
-              </h3>
-              <p className="text-xs text-neutral-600 leading-relaxed">
-                {t('বোর্ড পরীক্ষার প্যাটার্নে পরীক্ষা, নেগেটিভ মার্কিং হিসাব এবং প্রতিটি প্রশ্নের বাংলা সমাধান ও ব্যাখ্যা।', 'Strict exam-condition tests with instant scoring, negative marks, and full Bengali explanations.')}
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 flex items-center justify-center text-purple-600">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <h3 className="text-base font-bold text-neutral-900">
-                {t('ফর্মুলা ব্যাঙ্ক ও টুলস', 'Formula Bank & Calculators')}
-              </h3>
-              <p className="text-xs text-neutral-600 leading-relaxed">
-                {t('অধ্যায়ভিত্তিক ফর্মুলা শিট, ফিজিক্স একক রূপান্তরকারী ও ক্যালকুলেটর সরাসরি অ্যাপে অন্তর্ভুক্ত।', 'Searchable formula library, unit converters, and educational calculators at your fingertips.')}
-              </p>
-            </div>
+            ))}
           </div>
-        </div>
-      </section>
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-faq',
+      order: sectionOrder('sec-faq', 10),
+      element: isSectionEnabled('sec-faq') ? (
+        <section key="sec-faq" className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+          <div className="text-center space-y-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
+              {t('সাধারণ জিজ্ঞাসা', 'Frequently Asked Questions')}
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
+              {t('প্রয়োজনীয় তথ্যাবলী ও প্রশ্নোত্তর', 'Answers to Your Questions')}
+            </h2>
+          </div>
 
-      {/* 5. FACULTY SECTION */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-white rounded-3xl p-8 sm:p-12 border border-neutral-200 shadow-sm">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-4 text-center">
-              <div className="w-48 h-48 mx-auto rounded-3xl overflow-hidden border-4 border-[#FF9933]/20 shadow-lg">
-                <img
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=500&q=80"
-                  alt="Faculty Subrata Acharya"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <h3 className="text-lg font-bold text-neutral-900 mt-4">Subrata Acharya, M.Sc.</h3>
-              <p className="text-xs font-semibold text-[#FF9933]">Lead Physics Educator & Founder</p>
-              <p className="text-[11px] text-neutral-500 mt-0.5">Contai, Purba Medinipur, West Bengal</p>
-            </div>
-
-            <div className="lg:col-span-8 space-y-4">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-                {t('অভিজ্ঞ শিক্ষক দল', 'Expert Mentorship')}
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-900">
-                {t('১৫+ বছরের শিক্ষকতার অভিজ্ঞতায় সমৃদ্ধ গাইডেন্স', '15+ Years of Dedicated Physics Mentorship')}
-              </h2>
-              <p className="text-sm text-neutral-600 leading-relaxed">
-                {t(
-                  '“পদার্থবিজ্ঞান কোনো মুখস্থ করার বিষয় নয়; এটি প্রকৃতির নিয়মকে বোঝার আনন্দ। কাঁথি ও মেদিনীপুরের শত শত শিক্ষার্থী বিগত বছরগুলোতে আমাদের ক্লাসের মাধ্যমে মাধ্যমিক ও উচ্চমাধ্যমিক পরীক্ষায় ৯৫%+ নম্বর অর্জন করেছে। প্রতিটি ছাত্রছাত্রীকে ব্যক্তিগত নজরদারিতে প্রস্তুত করাই আমাদের উদ্দেশ্য।”',
-                  '“Physics is not meant to be memorized; it is the joy of discovering how nature operates. With systematic numerical practice and Bengali conceptual clarity, board excellence is naturally achieved.”'
+          <div className="space-y-3">
+            {faqs.map((item, idx) => (
+              <div
+                key={idx}
+                className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-xs"
+              >
+                <button
+                  type="button"
+                  aria-expanded={openFaq === idx}
+                  aria-controls={`faq-panel-${idx}`}
+                  onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
+                  className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-4 font-bold text-sm text-neutral-900 dark:text-white"
+                >
+                  <span>{t(item.qBn, item.qEn)}</span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-neutral-500 dark:text-neutral-400 transition-transform ${
+                      openFaq === idx ? 'rotate-180 text-[#FF9933]' : ''
+                    }`}
+                  />
+                </button>
+                {openFaq === idx && (
+                  <div
+                    id={`faq-panel-${idx}`}
+                    className="p-4 sm:p-5 pt-3 text-xs sm:text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-950/60"
+                  >
+                    {t(item.aBn, item.aEn)}
+                  </div>
                 )}
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-2">
-                <div className="bg-neutral-50 p-3 rounded-xl border border-neutral-200 text-xs">
-                  <p className="font-bold text-neutral-900">{t('অধ্যায়ভিত্তিক ডাউট সমাধান', 'Chapterwise Doubts')}</p>
-                  <p className="text-neutral-500 text-[11px]">{t('হোয়াটসঅ্যাপ ও লাইভ ক্লাসে', 'Via WhatsApp & Live')}</p>
-                </div>
-                <div className="bg-neutral-50 p-3 rounded-xl border border-neutral-200 text-xs">
-                  <p className="font-bold text-neutral-900">{t('গাণিতিক স্পেশাল ক্লাস', 'Numerical Masterclass')}</p>
-                  <p className="text-neutral-500 text-[11px]">{t('শর্টকাট ও ট্রিকস সহ', 'With step shortcuts')}</p>
-                </div>
-                <div className="bg-neutral-50 p-3 rounded-xl border border-neutral-200 text-xs col-span-2 sm:col-span-1">
-                  <p className="font-bold text-neutral-900">{t('বোর্ড কোয়ালিটি নোটস', 'Verified Notes')}</p>
-                  <p className="text-neutral-500 text-[11px]">{t('বাংলা ভাষায় প্রিন্ট-রেডি', 'Bengali print ready')}</p>
-                </div>
               </div>
-            </div>
+            ))}
           </div>
-        </div>
-      </section>
-
-      {/* 6. TESTIMONIALS */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-        <div className="text-center max-w-2xl mx-auto space-y-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-            {t('শিক্ষার্থী ও অভিভাবকদের মতামত', 'Student & Parent Testimonials')}
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-900">
-            {t('ফিজিক্স ফরওয়ার্ডের সাথে সাফল্যের গল্প', 'Real Stories of Progress')}
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-4">
-            <div className="flex items-center gap-1 text-amber-400">
-              {'★★★★★'}
-            </div>
-            <p className="text-xs text-neutral-600 leading-relaxed italic">
-              {t(
-                '“মাধ্যমিকের আগে চলতড়িৎ আর আলোর অঙ্ক নিয়ে খুব ভয় পেতাম। ফিজিক্স ফরওয়ার্ডের লাইভ ক্লাসে স্যার যেভাবে স্টেপ বাই স্টেপ সূত্র বুঝিয়ে দেন, তাতে আমার ভৌতবিজ্ঞানে ৯৪ নম্বর এসেছে।”',
-                '“I used to struggle with electricity numericals. The live sessions simplified every equation, helping me score 94 in Madhyamik Physical Science.”'
-              )}
-            </p>
-            <div className="pt-2 border-t border-neutral-100 flex items-center justify-between text-xs">
-              <div>
-                <p className="font-bold text-neutral-900">Souvik Giri</p>
-                <p className="text-neutral-400">Madhyamik Candidate (Purba Medinipur)</p>
-              </div>
-              <span className="text-emerald-700 font-bold">94/100</span>
-            </div>
-          </div>
-
-          <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-4">
-            <div className="flex items-center gap-1 text-amber-400">
-              {'★★★★★'}
-            </div>
-            <p className="text-xs text-neutral-600 leading-relaxed italic">
-              {t(
-                '“উচ্চমাধ্যমিকের ফিজিক্সে ক্যালকুলাস প্রয়োগ করে গতিসূত্র প্রতিষ্ঠা বুঝতে পারছিলাম না। এই প্ল্যাটফর্মের রেকর্ডেড ক্লাস বারবার দেখে আমার কনসেপ্ট একদম পরিষ্কার হয়ে গেছে।”',
-                '“Calculus in Kinematics felt difficult initially. Re-watching the recorded classes gave me complete conceptual clarity.”'
-              )}
-            </p>
-            <div className="pt-2 border-t border-neutral-100 flex items-center justify-between text-xs">
-              <div>
-                <p className="font-bold text-neutral-900">Priyanka Maiti</p>
-                <p className="text-neutral-400">Class 11 Science (Tamluk)</p>
-              </div>
-              <span className="text-emerald-700 font-bold">Top Ranker</span>
-            </div>
-          </div>
-
-          <div className="bg-white p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-4">
-            <div className="flex items-center gap-1 text-amber-400">
-              {'★★★★★'}
-            </div>
-            <p className="text-xs text-neutral-600 leading-relaxed italic">
-              {t(
-                '“অভিভাবক হিসেবে আমি খুব সন্তুষ্ট। নিয়মিত মক টেস্টের রেজাল্ট ও পারফরম্যান্স রিপোর্ট পাওয়া যায়। স্যারের সাথে সরাসরি ফোনে কথা বলা যায়।”',
-                '“As a parent, I am deeply satisfied. Detailed mock test reports and direct teacher accessibility keep my son on track.”'
-              )}
-            </p>
-            <div className="pt-2 border-t border-neutral-100 flex items-center justify-between text-xs">
-              <div>
-                <p className="font-bold text-neutral-900">Debabrata Das (Guardian)</p>
-                <p className="text-neutral-400">Contai Model School Parent</p>
-              </div>
-              <span className="text-emerald-700 font-bold">Verified Parent</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 7. FAQ SECTION */}
-      <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        <div className="text-center space-y-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-            {t('সাধারণ জিজ্ঞাসা', 'Frequently Asked Questions')}
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-neutral-900">
-            {t('প্রয়োজনীয় তথ্যাবলী ও প্রশ্নোত্তর', 'Answers to Your Questions')}
-          </h2>
-        </div>
-
-        <div className="space-y-3">
-          {faqs.map((item, idx) => (
-            <div
-              key={idx}
-              className="bg-white rounded-2xl border border-neutral-200 overflow-hidden transition-all shadow-xs"
-            >
-              <button
-                onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
-                className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-4 font-bold text-sm text-neutral-900"
-              >
-                <span>{t(item.qBn, item.qEn)}</span>
-                <ChevronDown
-                  className={`w-4 h-4 text-neutral-500 transition-transform ${
-                    openFaq === idx ? 'rotate-180 text-[#FF9933]' : ''
-                  }`}
-                />
-              </button>
-              {openFaq === idx && (
-                <div className="p-4 sm:p-5 pt-0 text-xs sm:text-sm text-neutral-600 leading-relaxed border-t border-neutral-100 bg-neutral-50/50">
-                  {t(item.aBn, item.aEn)}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 8. CONTACT & ADMISSION ENQUIRY SECTION */}
-      <section id="contact" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-white rounded-3xl border border-neutral-200 shadow-xl overflow-hidden">
-          <div className="grid grid-cols-1 lg:grid-cols-12">
-            {/* Left Official Details */}
-            <div className="lg:col-span-5 bg-neutral-900 text-white p-8 sm:p-10 space-y-8 flex flex-col justify-between">
-              <div className="space-y-4">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#FF9933]"></span>
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-                    PHYSICS FORWARD
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-contact',
+      order: sectionOrder('sec-contact', 11),
+      element: isSectionEnabled('sec-contact') ? (
+        <section key="sec-contact" id="contact" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-20">
+          <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden">
+            <div className="grid grid-cols-1 lg:grid-cols-12">
+              <div className="lg:col-span-5 bg-neutral-900 dark:bg-black text-white p-8 sm:p-10 space-y-8 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF9933] block">
+                    {brandName}
                   </span>
-                </div>
-                <h3 className="text-2xl font-extrabold text-white">
-                  {t('সরাসরি যোগাযোগ করুন', 'Contact Us Directly')}
-                </h3>
-                <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
-                  {t(
-                    'ভর্তি সংক্রান্ত কোনো প্রশ্ন বা তথ্য জানতে আমাদের সাথে যোগাযোগ করো। কাঁথি অফিসে এসে সরাসরি পরামর্শ নেওয়ার সুযোগ রয়েছে।',
-                    'Reach out for admission guidance, syllabus counseling, or visit our Contai campus.'
-                  )}
-                </p>
-              </div>
-
-              {/* Official Contact Info */}
-              <div className="space-y-4 text-xs sm:text-sm">
-                <div className="flex items-start gap-3">
-                  <MapPin className="w-5 h-5 text-[#FF9933] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold text-white">Contai, Purba Medinipur</p>
-                    <p className="text-neutral-400">West Bengal, India</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <Phone className="w-5 h-5 text-[#FF9933] shrink-0" />
-                  <a href="tel:8972263462" className="hover:text-[#FF9933] font-bold text-white transition-colors">
-                    8972263462
-                  </a>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <Mail className="w-5 h-5 text-[#FF9933] shrink-0" />
-                  <a
-                    href="mailto:suman.acharya.980967@outlook.com"
-                    className="hover:text-[#FF9933] text-neutral-300 break-all transition-colors"
-                  >
-                    suman.acharya.980967@outlook.com
-                  </a>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-neutral-800 text-[11px] text-neutral-400">
-                {t('অফিস সময়: সকাল ৯:০০ - রাত ৮:০০ (সোম - শনি)', 'Office Hours: 9:00 AM - 8:00 PM (Mon - Sat)')}
-              </div>
-            </div>
-
-            {/* Right Contact / Enquiry Form */}
-            <div className="lg:col-span-7 p-8 sm:p-10">
-              <h3 className="text-xl font-bold text-neutral-900 mb-2">
-                {t('ভর্তি ও কোর্সের তথ্য ফর্ম', 'Send Admission Enquiry')}
-              </h3>
-              <p className="text-xs text-neutral-500 mb-6">
-                {t('ফর্ম পূরণ করো, আমাদের শিক্ষক বা প্রতিনিধি খুব শীঘ্রই যোগাযোগ করবেন।', 'Fill the form and our academic team will get in touch shortly.')}
-              </p>
-
-              {contactSuccess ? (
-                <div className="p-6 bg-emerald-50 border border-emerald-200 rounded-2xl text-center space-y-3">
-                  <div className="w-12 h-12 mx-auto rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-base font-bold text-emerald-900">
-                    {t('ধন্যবাদ! তোমার বার্তাটি গৃহীত হয়েছে।', 'Thank you! Your enquiry has been received.')}
-                  </h4>
-                  <p className="text-xs text-emerald-800">
-                    {t('৮৯৭২২৬৩৪৬২ নম্বর থেকে আমাদের প্রতিনিধি তোমার সাথে শীঘ্রই যোগাযোগ করবেন।', 'Our representative will contact you on your phone shortly.')}
+                  <h3 className="text-2xl font-black text-white">{t('সরাসরি যোগাযোগ করুন', 'Contact Us Directly')}</h3>
+                  <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
+                    {t(
+                      'ভর্তি সংক্রান্ত কোনো প্রশ্ন বা সিলেবাস পরামর্শের জন্য যোগাযোগ করুন।',
+                      'Reach out for admission guidance, batch timing, or academic counseling.'
+                    )}
                   </p>
-                  <button
-                    onClick={() => setContactSuccess(false)}
-                    className="text-xs font-bold text-[#FF9933] underline"
-                  >
-                    {t('আরেকটি অনুসন্ধান জমা দিন', 'Submit another enquiry')}
-                  </button>
                 </div>
-              ) : (
-                <form onSubmit={handleContactSubmit} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                <div className="space-y-4 text-xs sm:text-sm">
+                  <div className="flex items-start gap-3">
+                    <MapPin className="w-5 h-5 text-[#FF9933] shrink-0 mt-0.5" />
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                        {t('নাম *', 'Full Name *')}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={contactName}
-                        onChange={e => setContactName(e.target.value)}
-                        placeholder="Rahul Das"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#FF9933]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                        {t('ফোন নম্বর *', 'Phone Number *')}
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={contactPhone}
-                        onChange={e => setContactPhone(e.target.value)}
-                        placeholder="8972263462"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#FF9933]"
-                      />
+                      <p className="font-bold text-white">{contactAddress}</p>
+                      <p className="text-neutral-400">Physics Learning Center</p>
                     </div>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                        {t('ইমেল', 'Email (Optional)')}
-                      </label>
-                      <input
-                        type="email"
-                        value={contactEmail}
-                        onChange={e => setContactEmail(e.target.value)}
-                        placeholder="student@gmail.com"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#FF9933]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                        {t('বিষয় / শ্রেণী', 'Subject / Class')}
-                      </label>
-                      <select
-                        value={contactSubject}
-                        onChange={e => setContactSubject(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#FF9933]"
-                      >
-                        <option value="Class 10 Madhyamik Physics">Class 10 Madhyamik Physics</option>
-                        <option value="Class 11 WBCHSE Physics">Class 11 WBCHSE Physics</option>
-                        <option value="Class 12 HS Physics">Class 12 HS Physics</option>
-                        <option value="WBJEE / NEET Foundation">WBJEE / NEET Foundation</option>
-                        <option value="General Query">General Query</option>
-                      </select>
-                    </div>
+                  <div className="flex items-center gap-3">
+                    <Phone className="w-5 h-5 text-[#FF9933] shrink-0" />
+                    <a href={`tel:${officialPhone}`} className="hover:text-[#FF9933] font-bold text-white transition-colors">
+                      {officialPhone}
+                    </a>
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      {t('তোমার বার্তা বা জিজ্ঞাসা *', 'Your Message *')}
-                    </label>
-                    <textarea
-                      required
-                      rows={3}
-                      value={contactMessage}
-                      onChange={e => setContactMessage(e.target.value)}
-                      placeholder={t('ব্যাচ টাইমিং বা পরীক্ষার প্রস্তুতি সম্পর্কে জানতে চাই...', 'Tell us what you want to know about our batches...')}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#FF9933]"
-                    />
+                  <div className="flex items-center gap-3">
+                    <Mail className="w-5 h-5 text-[#FF9933] shrink-0" />
+                    <a href={`mailto:${officialEmail}`} className="hover:text-[#FF9933] text-neutral-300 break-all transition-colors">
+                      {officialEmail}
+                    </a>
                   </div>
-
-                  <button
-                    type="submit"
-                    disabled={contactSubmitting}
-                    className="w-full py-3 bg-[#FF9933] text-black font-extrabold text-sm rounded-xl hover:bg-[#ffaa55] transition-all shadow-md shadow-orange-500/20 disabled:opacity-50"
-                  >
-                    {contactSubmitting ? t('পাঠানো হচ্ছে...', 'Sending...') : t('বার্তা জমা দিন', 'Submit Enquiry')}
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 8. OFFICIAL SOCIAL MEDIA & COMMUNITY SECTION */}
-      <WebsiteSocialSection />
-
-      {/* 9. DETAILED PROGRAM EXPLORER MODAL */}
-      {programModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-2xl w-full border border-neutral-200 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-            {/* Modal Header Banner */}
-            <div className="relative h-48 bg-neutral-900 shrink-0 overflow-hidden">
-              <img
-                src={programModal.bannerUrl || programModal.imageUrl || 'https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?auto=format&fit=crop&w=1200&q=80'}
-                alt={programModal.name}
-                className="w-full h-full object-cover opacity-80"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-              
-              <button
-                onClick={() => setProgramModal(null)}
-                className="absolute top-4 right-4 p-2 rounded-full bg-black/60 hover:bg-black text-white transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div className="absolute bottom-4 left-6 right-6 text-white">
-                <div className="flex items-center gap-2 mb-1.5">
-                  <span className="px-2.5 py-0.5 rounded-md bg-[#FF9933] text-black text-xs font-black uppercase">
-                    {programModal.badge || programModal.name}
-                  </span>
-                  <span className="text-xs text-neutral-300 font-bold">
-                    {programModal.duration || '12 Months'}
-                  </span>
                 </div>
-                <h3 className="text-2xl sm:text-3xl font-black text-white">
-                  {programModal.name}
-                </h3>
-                <p className="text-sm font-semibold text-neutral-300">
-                  {programModal.nameBn}
-                </p>
-              </div>
-            </div>
 
-            {/* Modal Content Scrollable Area */}
-            <div className="p-6 space-y-5 overflow-y-auto flex-1">
-              <div>
-                <h4 className="text-xs font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                  {t('প্রোগ্রামের বিবরণ', 'Program Overview')}
-                </h4>
-                <p className="text-sm text-neutral-700 leading-relaxed">
-                  {programModal.descriptionBn || programModal.description}
-                </p>
-              </div>
+                {(() => {
+                  const contactChannels = (
+                    effectiveSettings?.socialChannels && effectiveSettings.socialChannels.length > 0
+                      ? effectiveSettings.socialChannels
+                      : OFFICIAL_SOCIAL_CHANNELS
+                  )
+                    .filter(c => c.enabled !== false && c.placements?.contactPage !== false)
+                    .sort((a, b) => (a.order || 99) - (b.order || 99));
 
-              {/* Academic Hierarchy Path */}
-              <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-200/80 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-black text-[#FF9933] uppercase tracking-wider">
-                  <Sparkles className="w-3.5 h-3.5 text-[#FF9933]" />
-                  <span>{t('অ্যাকাডেমিক হায়ারার্কি ও পথচলা', 'Academic Hierarchy & Curriculum Flow')}</span>
-                </div>
-                <div className="font-mono text-xs font-bold text-neutral-800 bg-white p-3 rounded-xl border border-orange-200/60 leading-relaxed shadow-xs">
-                  {programModal.flowPath || `${programModal.name} → Physics → Courses → Chapters → Lessons → Tests`}
-                </div>
-                <p className="text-[11px] text-neutral-500">
-                  {t(
-                    'প্রতিটি পাঠক্রম ধাপে ধাপে সুবিন্যস্ত—কনসেপ্ট থেকে শুরু করে অধ্যায়, টপিক, লাইভ লেকচার ও মূল্যায়ন টেস্ট পর্যন্ত।',
-                    'Complete pedagogical path from foundational theory to chapter topics, live problem solving, and chapter assessments.'
-                  )}
-                </p>
-              </div>
+                  if (contactChannels.length === 0) return null;
 
-              {/* Eligibility */}
-              {programModal.eligibility && (
-                <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200 flex items-center justify-between text-xs">
-                  <span className="text-neutral-500 font-medium">
-                    {t('যোগ্যতা ও উপযুক্ততা:', 'Eligibility:')}
-                  </span>
-                  <span className="font-bold text-neutral-900">
-                    {programModal.eligibilityBn || programModal.eligibility}
-                  </span>
-                </div>
-              )}
-
-              {/* Available Courses & Syllabus Hierarchy inside this Program */}
-              {(() => {
-                const progCourses = getProgramCourses(programModal.id);
-                return (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-bold text-neutral-400 uppercase tracking-wider">
-                        {t('এই প্রোগ্রামের উপলব্ধ কোর্স ও অধ্যায়সমূহ:', 'Available Courses & Chapters in this Program:')}
-                      </h4>
-                      <span className="text-[11px] font-bold text-[#FF9933]">
-                        {progCourses.length} {t('কোর্স', 'Courses')}
-                      </span>
-                    </div>
-
-                    {progCourses.length === 0 ? (
-                      <div className="p-4 rounded-2xl bg-neutral-50 border border-dashed border-neutral-300 text-xs text-neutral-500 text-center">
-                        {t('এই প্রোগ্রামের কোর্স ও সিলেবাস শীঘ্রই প্রকাশ করা হবে।', 'Courses & syllabus for this program will be published shortly.')}
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {progCourses.map(c => {
-                          const isClosed = c.enrollmentOpen === false;
+                  return (
+                    <div className="pt-4 border-t border-neutral-800 space-y-2.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF9933]">
+                        {t('আমাদের সাথে যুক্ত হোন', 'Connect With Us')}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {contactChannels.map(ch => {
+                          const cleanUrl = safeHref(ch.url);
+                          if (!cleanUrl) return null;
                           return (
-                            <div key={c.id} className="p-4 rounded-2xl border border-neutral-200 bg-neutral-50/70 space-y-2.5">
-                              <div className="flex items-start justify-between gap-3">
-                                <div>
-                                  <span className="text-[10px] font-bold uppercase text-[#FF9933]">
-                                    {c.subject || 'Physics'} • {c.duration}
-                                  </span>
-                                  <h5 className="text-sm font-bold text-neutral-900">
-                                    {c.titleBn || c.title}
-                                  </h5>
-                                  {c.facultyName && (
-                                    <p className="text-[11px] text-neutral-500">
-                                      {t('শিক্ষক:', 'Faculty:')} {c.facultyName}
-                                    </p>
-                                  )}
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <p className="text-sm font-black text-neutral-900">
-                                    {c.isFree || c.price === 0 ? t('বিনামূল্যে', 'FREE') : `₹${c.price}`}
-                                  </p>
-                                  <button
-                                    disabled={isClosed}
-                                    onClick={() => {
-                                      setProgramModal(null);
-                                      onSelectCourse(c);
-                                    }}
-                                    className={`mt-1 px-3 py-1 rounded-lg text-[11px] font-extrabold transition-all ${
-                                      isClosed
-                                        ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
-                                        : 'bg-[#FF9933] hover:bg-[#ffaa55] text-black'
-                                    }`}
-                                  >
-                                    {isClosed ? t('ভর্তি বন্ধ', 'Closed') : t('এনরোল', 'Enroll')}
-                                  </button>
-                                </div>
-                              </div>
-
-                              {(c.syllabus || []).length > 0 && (
-                                <div className="pt-2 border-t border-neutral-200/70 space-y-1.5">
-                                  <p className="text-[10px] font-bold uppercase text-neutral-400">
-                                    {t('পাঠ্যসূচী অধ্যায়সমূহ:', 'Chapters & Lessons:')}
-                                  </p>
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                                    {c.syllabus.map((ch, idx) => (
-                                      <div key={ch.id} className="bg-white p-2 rounded-xl border border-neutral-200/80 text-[11px]">
-                                        <span className="font-bold text-neutral-800 block truncate">
-                                          {idx + 1}. {ch.titleBn || ch.title}
-                                        </span>
-                                        <span className="text-[10px] text-neutral-500">
-                                          {(ch.lessons || []).length} {t('লেকচার', 'Lessons')}
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
+                            <a
+                              key={ch.id}
+                              href={cleanUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 hover:border-[#FF9933]/50 text-xs text-neutral-200 hover:text-white transition-colors"
+                            >
+                              <SocialPlatformIcon platformId={ch.id} size={18} />
+                              <span className="font-semibold truncate flex-1">{ch.platform}</span>
+                              <ExternalLink className="w-3 h-3 text-neutral-400 shrink-0" />
+                            </a>
                           );
                         })}
                       </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* Inclusions checklist */}
-              <div className="space-y-2.5">
-                <h4 className="text-xs font-bold text-neutral-400 uppercase tracking-wider">
-                  {t('প্রোগ্রামে যা যা অন্তর্ভুক্ত রয়েছে:', 'What is Included in this Program:')}
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {(programModal.includedItemsBn && programModal.includedItemsBn.length > 0
-                    ? programModal.includedItemsBn
-                    : programModal.features || programModal.includedItems || []
-                  ).map((item, idx) => (
-                    <div key={idx} className="flex items-start gap-2 text-xs text-neutral-700 bg-neutral-50 p-2.5 rounded-xl border border-neutral-100">
-                      <CheckCircle2 className="w-4 h-4 text-[#FF9933] shrink-0 mt-0.5" />
-                      <span>{item}</span>
                     </div>
-                  ))}
+                  );
+                })()}
+
+                <div className="pt-4 border-t border-neutral-800 text-[11px] text-neutral-400">
+                  {t('অফিস সময়: সকাল ৯:০০ - রাত ৮:০০ (সোম - শনি)', 'Office Hours: 9:00 AM - 8:00 PM (Mon - Sat)')}
                 </div>
               </div>
-            </div>
 
-            {/* Modal Footer Actions */}
-            <div className="p-5 border-t border-neutral-100 bg-neutral-50 flex items-center justify-between gap-4">
-              <div>
-                <span className="text-xs text-neutral-500 block">
-                  {t('প্রোগ্রাম ফি', 'Program Fee')}
-                </span>
-                <span className="text-2xl font-black text-neutral-900">
-                  ₹{programModal.basePrice}
-                </span>
-              </div>
+              <div className="lg:col-span-7 p-8 sm:p-10">
+                <h3 className="text-xl font-bold text-neutral-900 dark:text-white mb-2">
+                  {t('ভর্তি ও কোর্সের তথ্য ফর্ম', 'Send Admission Enquiry')}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-6">
+                  {t('ফর্ম পূরণ করলে আমাদের একাডেমিক টিম শীঘ্রই যোগাযোগ করবে।', 'Submit your query and our faculty team will respond shortly.')}
+                </p>
 
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    const progId = programModal.id;
-                    setProgramModal(null);
-                    setSelectedProgramId(progId);
-                    const el = document.getElementById('courses');
-                    el?.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 text-neutral-800 font-bold text-xs rounded-xl border border-neutral-300 transition-all"
-                >
-                  {t('সিলেবাস ও কোর্স দেখুন', 'View Courses')}
-                </button>
-                {(() => {
-                  const openCourse = getProgramCourses(programModal.id).find(c => c.enrollmentOpen !== false);
-                  return openCourse ? (
+                {contactSuccess ? (
+                  <div className="p-6 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-center space-y-3">
+                    <div className="w-12 h-12 mx-auto rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                      <CheckCircle2 className="w-6 h-6" />
+                    </div>
+                    <h4 className="text-base font-bold text-emerald-900 dark:text-emerald-200">
+                      {t('ধন্যবাদ! তোমার বার্তাটি গৃহীত হয়েছে।', 'Thank you! Your enquiry has been received.')}
+                    </h4>
                     <button
-                      onClick={() => {
-                        setProgramModal(null);
-                        onSelectCourse(openCourse);
-                      }}
-                      className="px-5 py-2.5 bg-[#FF9933] hover:bg-[#ffaa55] text-black font-black text-xs rounded-xl transition-all shadow-md shadow-orange-500/20 flex items-center gap-1.5"
+                      type="button"
+                      onClick={() => setContactSuccess(false)}
+                      className="text-xs font-bold text-[#FF9933] underline"
                     >
-                      <span>{t('এনরোল করো', 'Enroll Now')}</span>
-                      <ArrowRight className="w-4 h-4" />
+                      {t('আরেকটি অনুসন্ধান জমা দিন', 'Submit another enquiry')}
                     </button>
-                  ) : null;
-                })()}
+                  </div>
+                ) : (
+                  <form onSubmit={handleContactSubmit} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                          {t('নাম *', 'Full Name *')}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={contactName}
+                          onChange={e => setContactName(e.target.value)}
+                          placeholder="Rahul Das"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-[#FF9933]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                          {t('ফোন নম্বর *', 'Phone Number *')}
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          value={contactPhone}
+                          onChange={e => setContactPhone(e.target.value)}
+                          placeholder={officialPhone}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-[#FF9933]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                          {t('ইমেল', 'Email (Optional)')}
+                        </label>
+                        <input
+                          type="email"
+                          value={contactEmail}
+                          onChange={e => setContactEmail(e.target.value)}
+                          placeholder="student@example.com"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-[#FF9933]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                          {t('প্রোগ্রাম / শ্রেণী', 'Program / Subject')}
+                        </label>
+                        <select
+                          value={contactSubject}
+                          onChange={e => setContactSubject(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white focus:outline-none focus:border-[#FF9933]"
+                        >
+                          <option value="">{t('প্রোগ্রাম নির্বাচন করুন...', 'Select Program / Course...')}</option>
+                          {activePrograms.map(p => (
+                            <option key={p.id} value={`${p.name} (${p.subject || 'Physics'})`}>
+                              {p.name} ({p.subject || 'Physics'})
+                            </option>
+                          ))}
+                          <option value="General Query">General Query</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                        {t('তোমার বার্তা বা জিজ্ঞাসা *', 'Your Message *')}
+                      </label>
+                      <textarea
+                        required
+                        rows={3}
+                        value={contactMessage}
+                        onChange={e => setContactMessage(e.target.value)}
+                        placeholder={t('ব্যাচ টাইমিং বা পরীক্ষার প্রস্তুতি সম্পর্কে জানতে চাই...', 'Tell us what you want to know about our batches...')}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-[#FF9933]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={contactSubmitting}
+                      className="w-full py-3 bg-[#FF9933] text-black font-extrabold text-sm rounded-xl hover:bg-[#ffaa55] transition-colors disabled:opacity-50"
+                    >
+                      {contactSubmitting ? t('পাঠানো হচ্ছে...', 'Sending...') : t('বার্তা জমা দিন', 'Submit Enquiry')}
+                    </button>
+                  </form>
+                )}
               </div>
             </div>
           </div>
+        </section>
+      ) : null
+    },
+    {
+      id: 'sec-social',
+      order: sectionOrder('sec-social', 12),
+      element: isSectionEnabled('sec-social') ? (
+        <WebsiteSocialSection key="sec-social" channels={effectiveSettings?.socialChannels} />
+      ) : null
+    }
+  ];
+
+  orderedSectionBlocks.sort((a, b) => a.order - b.order);
+
+  return (
+    <div className="space-y-14 sm:space-y-20">
+      {cms?.promoBanner?.enabled && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2">
+          <div className="p-3.5 rounded-2xl bg-[#111111] dark:bg-neutral-900 text-white border border-[#FF9933]/40 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#FF9933]">
+              {t(cms.promoBanner.textBn || cms.promoBanner.text, cms.promoBanner.text)}
+            </span>
+            {cms.promoBanner.linkUrl && safeHref(cms.promoBanner.linkUrl) && (
+              <a
+                href={safeHref(cms.promoBanner.linkUrl) || '#programs'}
+                className="px-3 py-1 rounded-lg bg-[#FF9933] text-black font-extrabold shrink-0"
+              >
+                {t('দেখুন', 'View')}
+              </a>
+            )}
+          </div>
         </div>
       )}
+
+      {orderedSectionBlocks.map(block => block.element)}
     </div>
   );
 };

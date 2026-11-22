@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Program } from '../../types';
+import React, { useState, useEffect } from 'react';
+import { Program, Subject } from '../../types';
 import { api } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
 import {
@@ -26,8 +26,11 @@ import {
   Compass,
   Sparkles,
   Atom,
-  Image as ImageIcon
+  Target,
+  Image as ImageIcon,
+  GripVertical
 } from 'lucide-react';
+import { CriticalConfirmModal, CriticalConfirmConfig } from './CriticalConfirmModal';
 
 interface ProgramsTabProps {
   programs: Program[];
@@ -38,14 +41,26 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   programs = [],
   onRefreshData
 }) => {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'inactive' | 'archived'>('all');
+  const [sortBy, setSortBy] = useState<'order' | 'name' | 'price'>('order');
   const [searchQuery, setSearchQuery] = useState('');
+  const [availableSubjects, setAvailableSubjects] = useState<Subject[]>([]);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.getSubjects()
+      .then(data => {
+        if (Array.isArray(data)) setAvailableSubjects(data);
+      })
+      .catch(() => {});
+  }, []);
 
   // Modal State
   const [showModal, setShowModal] = useState(false);
   const [editingProgram, setEditingProgram] = useState<Program | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmModal, setConfirmModal] = useState<CriticalConfirmConfig | null>(null);
 
   // Form Fields
   const [name, setName] = useState('');
@@ -57,6 +72,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [descriptionBn, setDescriptionBn] = useState('');
   const [category, setCategory] = useState<'competitive' | 'foundation' | 'school' | 'other'>('competitive');
   const [subject, setSubject] = useState('Physics');
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>(['sub-phy']);
   const [badge, setBadge] = useState('');
   const [duration, setDuration] = useState('12 Months');
   const [basePrice, setBasePrice] = useState('2499');
@@ -94,6 +110,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setDescriptionBn('');
     setCategory('competitive');
     setSubject('Physics');
+    setSelectedSubjectIds(['sub-phy']);
     setBadge('');
     setDuration('12 Months');
     setBasePrice('2499');
@@ -131,6 +148,13 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setDescriptionBn(p.descriptionBn || '');
     setCategory(p.category || 'competitive');
     setSubject(p.subject || 'Physics');
+    setSelectedSubjectIds(
+      p.subjectIds && p.subjectIds.length > 0
+        ? p.subjectIds
+        : p.id === 'prog-wbjee' || p.code === 'wbjee'
+        ? ['sub-phy', 'sub-math', 'sub-chem']
+        : ['sub-phy']
+    );
     setBadge(p.badge || '');
     setDuration(p.duration || '12 Months');
     setBasePrice(p.basePrice?.toString() || '1999');
@@ -194,14 +218,81 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     }
   };
 
-  const handleDelete = async (p: Program) => {
+  const handleDropReorder = async (targetId: string) => {
+    if (!draggedId || draggedId === targetId) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+    const sorted = [...programs].sort((a, b) => (a.order || 999) - (b.order || 999));
+    const fromIdx = sorted.findIndex(item => item.id === draggedId);
+    const toIdx = sorted.findIndex(item => item.id === targetId);
+    setDraggedId(null);
+    setDragOverId(null);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = sorted.splice(fromIdx, 1);
+    sorted.splice(toIdx, 0, moved);
     try {
-      await api.deleteProgram(p.id);
-      setConfirmDeleteId(null);
+      await api.reorderPrograms(sorted.map(i => i.id));
+      showToast(t('প্রোগ্রামের ক্রম আপডেট হয়েছে!', 'Program order updated!'));
       onRefreshData?.();
     } catch (err) {
-      console.error('Failed to delete program:', err);
+      showToast((err as Error).message || 'Reorder failed');
     }
+  };
+
+  const requestDeleteProgram = (p: Program) => {
+    setConfirmModal({
+      title: t(`"${p.name}" মুছে ফেলবেন?`, `Delete "${p.name}"?`),
+      description: t(
+        'এই প্রোগ্রামটি মুছে ফেলার আগে নির্ভরশীল কোর্স, ব্যাচ ও শিক্ষার্থী তালিকা পরীক্ষা করা হবে।',
+        'Linked courses, batches, and enrollments will be checked before permanent deletion.'
+      ),
+      confirmLabel: t('মুছে ফেলুন', 'Delete Program'),
+      dangerTone: 'danger',
+      secondaryActionLabel: p.archived ? undefined : t('বরং আর্কাইভ করুন', 'Archive Instead'),
+      onSecondaryAction: p.archived
+        ? undefined
+        : async () => {
+            await api.archiveProgram(p.id);
+            showToast(t('প্রোগ্রাম আর্কাইভ করা হয়েছে।', 'Program archived safely.'));
+            onRefreshData?.();
+          },
+      onConfirm: async () => {
+        try {
+          await api.deleteProgram(p.id);
+          showToast(t('প্রোগ্রাম মুছে ফেলা হয়েছে।', 'Program deleted.'));
+          onRefreshData?.();
+        } catch (err) {
+          const apiErr = err as Error & { code?: string; dependencies?: { label: string; count: number }[] };
+          if (apiErr.code === 'HAS_DEPENDENCIES') {
+            setTimeout(() => {
+              setConfirmModal({
+                title: t(`সতর্কতা: "${p.name}"-এ নির্ভরশীল ডেটা রয়েছে`, `Force Delete "${p.name}"?`),
+                description: apiErr.message,
+                dependencies: apiErr.dependencies,
+                confirmLabel: t('জোরপূর্বক স্থায়ীভাবে মুছুন', 'Force Delete Permanently'),
+                dangerTone: 'danger',
+                requireReauth: true,
+                secondaryActionLabel: t('বরং আর্কাইভ করুন (নিরাপদ)', 'Archive Safely Instead'),
+                onSecondaryAction: async () => {
+                  await api.archiveProgram(p.id);
+                  showToast(t('প্রোগ্রাম আর্কাইভ করা হয়েছে।', 'Program archived safely.'));
+                  onRefreshData?.();
+                },
+                onConfirm: async () => {
+                  await api.deleteProgram(p.id, true);
+                  showToast(t('প্রোগ্রাম স্থায়ীভাবে মুছে ফেলা হয়েছে।', 'Program permanently deleted.'));
+                  onRefreshData?.();
+                }
+              });
+            }, 60);
+          } else {
+            throw err;
+          }
+        }
+      }
+    });
   };
 
   const handleSaveProgram = async (e: React.FormEvent) => {
@@ -213,7 +304,12 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
       .map(s => s.trim())
       .filter(Boolean);
 
-    const resolvedSubject = subject.trim() || 'Physics';
+    const selectedSubjectNames = availableSubjects
+      .filter(s => selectedSubjectIds.includes(s.id))
+      .map(s => (s.name.startsWith('Physics') ? 'Physics' : s.name));
+    const resolvedSubject =
+      subject.trim() ||
+      (selectedSubjectNames.length > 0 ? selectedSubjectNames.join(', ') : 'Physics');
     const resolvedImage = imageUrl.trim() || 'https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?auto=format&fit=crop&w=700&q=80';
 
     const programData: Partial<Program> = {
@@ -226,6 +322,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
       description: description.trim(),
       descriptionBn: descriptionBn.trim() || description.trim(),
       subject: resolvedSubject,
+      subjectIds: selectedSubjectIds.length > 0 ? selectedSubjectIds : ['sub-phy'],
+      subjects: selectedSubjectNames.length > 0 ? selectedSubjectNames : [resolvedSubject],
       category,
       badge: badge.trim() || name.trim(),
       badgeBn: nameBn.trim() || name.trim(),
@@ -247,7 +345,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
       featuresBn: featureList,
       includedItems: featureList,
       includedItemsBn: featureList,
-      flowPath: flowPath.trim() || `${name.trim()} → ${resolvedSubject} → Courses → Chapters → Lessons → Tests`
+      flowPath: flowPath.trim() || `${name.trim()} → ${selectedSubjectNames.length > 1 ? 'Subject' : resolvedSubject} → Course → Chapter → Topic → Lesson → Assessment`
     };
 
     try {
@@ -261,7 +359,11 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     }
   };
 
-  const sortedPrograms = [...programs].sort((a, b) => (a.order || 999) - (b.order || 999));
+  const sortedPrograms = [...programs].sort((a, b) => {
+    if (sortBy === 'name') return a.name.localeCompare(b.name);
+    if (sortBy === 'price') return (a.basePrice || 0) - (b.basePrice || 0);
+    return (a.order || 999) - (b.order || 999);
+  });
 
   const filteredPrograms = sortedPrograms.filter(p => {
     let matchesStatus = true;
@@ -291,6 +393,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
       case 'award': return <Award className="w-4 h-4 text-[#FF9933]" />;
       case 'stethoscope': return <Stethoscope className="w-4 h-4 text-[#FF9933]" />;
       case 'compass': return <Compass className="w-4 h-4 text-[#FF9933]" />;
+      case 'target': return <Target className="w-4 h-4 text-[#FF9933]" />;
       case 'sparkles': return <Sparkles className="w-4 h-4 text-[#FF9933]" />;
       case 'atom': return <Atom className="w-4 h-4 text-[#FF9933]" />;
       default: return <GraduationCap className="w-4 h-4 text-[#FF9933]" />;
@@ -412,8 +515,18 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="relative flex-1 sm:w-64">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value as 'order' | 'name' | 'price')}
+            className="px-3 py-2 bg-neutral-50 border border-neutral-200 rounded-xl text-xs font-bold text-neutral-700"
+          >
+            <option value="order">{t('ক্রম অনুসারে (Drag/Order)', 'Sort: Display Order')}</option>
+            <option value="name">{t('নাম অনুসারে (A-Z)', 'Sort: Name (A-Z)')}</option>
+            <option value="price">{t('মূল্য অনুসারে', 'Sort: Base Price')}</option>
+          </select>
+
+          <div className="relative flex-1 sm:w-56">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
             <input
               type="text"
@@ -439,8 +552,24 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
         {filteredPrograms.map((prog, idx) => (
           <div
             key={prog.id}
+            draggable={sortBy === 'order'}
+            onDragStart={() => setDraggedId(prog.id)}
+            onDragOver={e => {
+              if (sortBy === 'order') {
+                e.preventDefault();
+                setDragOverId(prog.id);
+              }
+            }}
+            onDragLeave={() => setDragOverId(null)}
+            onDrop={() => handleDropReorder(prog.id)}
+            onDragEnd={() => {
+              setDraggedId(null);
+              setDragOverId(null);
+            }}
             className={`bg-white rounded-2xl border transition-all duration-200 shadow-xs flex flex-col justify-between overflow-hidden ${
-              prog.active && !prog.archived
+              dragOverId === prog.id
+                ? 'border-[#FF9933] ring-2 ring-[#FF9933]/30'
+                : prog.active && !prog.archived
                 ? 'border-neutral-200 hover:border-[#FF9933]'
                 : prog.archived
                 ? 'border-amber-200 bg-amber-50/20 opacity-80'
@@ -451,6 +580,11 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
               {/* Header Badges & Reorder Controls */}
               <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
+                  {sortBy === 'order' && (
+                    <span className="cursor-grab active:cursor-grabbing text-neutral-400 hover:text-neutral-700" title={t('ড্র্যাগ করে সাজান', 'Drag to reorder')}>
+                      <GripVertical className="w-4 h-4" />
+                    </span>
+                  )}
                   <div className="p-1.5 rounded-lg bg-neutral-100 flex items-center justify-center">
                     {renderIconBadge(prog.icon)}
                   </div>
@@ -539,8 +673,24 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                 </p>
               </div>
 
-              {/* Academic Hierarchy Flow Path */}
-              <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-100 text-[11px] space-y-1">
+              {/* Academic Hierarchy Flow Path & Assigned Subjects */}
+              <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-100 text-[11px] space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-400 mr-1">
+                    {t('বিষয়সমূহ:', 'Subjects:')}
+                  </span>
+                  {(prog.subjectIds && prog.subjectIds.length > 0 && availableSubjects.length > 0
+                    ? availableSubjects.filter(s => prog.subjectIds!.includes(s.id)).map(s => s.name)
+                    : (prog.subject || 'Physics').split(',').map(s => s.trim())
+                  ).map((subLabel, sIdx) => (
+                    <span
+                      key={sIdx}
+                      className="px-2 py-0.5 rounded-md bg-white border border-neutral-200 text-neutral-700 font-bold text-[10px]"
+                    >
+                      {subLabel}
+                    </span>
+                  ))}
+                </div>
                 <span className="text-[9px] font-bold uppercase tracking-wider text-[#FF9933] block">
                   {t('হায়ারার্কি পথ:', 'Academic Hierarchy:')}
                 </span>
@@ -620,30 +770,13 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>{t('সম্পাদনা', 'Edit')}</span>
                 </button>
-                {confirmDeleteId === prog.id ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => handleDelete(prog)}
-                      className="px-2 py-1 bg-red-600 text-white font-bold text-[10px] rounded-lg shadow-xs"
-                    >
-                      {t('নিশ্চিত?', 'Confirm?')}
-                    </button>
-                    <button
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="px-1.5 py-1 bg-neutral-200 text-neutral-700 text-[10px] rounded-lg"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => setConfirmDeleteId(prog.id)}
-                    className="p-1.5 rounded-xl bg-red-50 text-red-700 hover:bg-red-100 transition-all"
-                    title={t('মুছুন', 'Delete')}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
+                <button
+                  onClick={() => requestDeleteProgram(prog)}
+                  className="p-1.5 rounded-xl bg-red-50 text-red-700 hover:bg-red-100 transition-all"
+                  title={t('মুছুন', 'Delete')}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
             </div>
           </div>
@@ -758,6 +891,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     <option value="Award">Award (Class 12 / Rankers)</option>
                     <option value="Stethoscope">Stethoscope (NEET / Medical)</option>
                     <option value="Compass">Compass (JEE / Engineering)</option>
+                    <option value="Target">Target (WBJEE / Entrance)</option>
                     <option value="Sparkles">Sparkles (Foundation / Conceptual)</option>
                     <option value="Atom">Atom (Physics)</option>
                   </select>
@@ -858,17 +992,55 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                 </div>
               </div>
 
+              {/* Assignable Subjects (Multi-Subject CMS Support) */}
+              {availableSubjects.length > 0 && (
+                <div className="p-3.5 bg-neutral-50 rounded-2xl border border-neutral-200 space-y-2">
+                  <label className="block text-xs font-bold text-neutral-800">
+                    {t('এই প্রোগ্রামে অন্তর্ভুক্ত বিষয়সমূহ (যোগ বা অপসারণ করুন)', 'Assigned Subjects (Add / Remove Subjects dynamically)')}
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {availableSubjects.map(subItem => {
+                      const isChecked = selectedSubjectIds.includes(subItem.id);
+                      return (
+                        <button
+                          key={subItem.id}
+                          type="button"
+                          onClick={() => {
+                            const nextIds = isChecked
+                              ? selectedSubjectIds.filter(id => id !== subItem.id)
+                              : [...selectedSubjectIds, subItem.id];
+                            setSelectedSubjectIds(nextIds);
+                            const names = availableSubjects
+                              .filter(s => nextIds.includes(s.id))
+                              .map(s => (s.name.startsWith('Physics') ? 'Physics' : s.name));
+                            if (names.length > 0) setSubject(names.join(', '));
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                            isChecked
+                              ? 'bg-[#FF9933] text-black border-[#FF9933] shadow-xs'
+                              : 'bg-white text-neutral-600 border-neutral-300 hover:border-neutral-400'
+                          }`}
+                        >
+                          {isChecked && <Check className="w-3.5 h-3.5" />}
+                          <span>{subItem.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Primary Subject & Hierarchy Flow Path */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-neutral-700 mb-1">
-                    {t('মূল বিষয় (Subject)', 'Primary Subject')}
+                    {t('বিষয় প্রদর্শন টেক্সট (Subject)', 'Subject Display Label')}
                   </label>
                   <input
                     type="text"
                     value={subject}
                     onChange={e => setSubject(e.target.value)}
-                    placeholder="e.g. Physics, Physical Science, Mathematics"
+                    placeholder="e.g. Physics, Mathematics & Chemistry"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:border-[#FF9933]"
                   />
                 </div>
@@ -880,7 +1052,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     type="text"
                     value={flowPath}
                     onChange={e => setFlowPath(e.target.value)}
-                    placeholder="Program → Medium → Class → Subject → Course → Chapter → Topic → Lesson → Assessment"
+                    placeholder="Program → Subject → Course → Chapter → Topic → Lesson → Assessment"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-xs font-mono focus:outline-none focus:border-[#FF9933]"
                   />
                 </div>
@@ -1030,6 +1202,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
           </div>
         </div>
       )}
+      <CriticalConfirmModal config={confirmModal} lang={lang} onClose={() => setConfirmModal(null)} />
     </div>
   );
 };

@@ -148,7 +148,9 @@ export const WebsiteSocialSection: React.FC<WebsiteSocialSectionProps> = ({
   subtitle
 }) => {
   const { t } = useLanguage();
-  const activeChannels = channels.filter(c => c.enabled !== false);
+  const activeChannels = [...channels]
+    .filter(c => c.enabled !== false && c.placements?.website !== false)
+    .sort((a, b) => (a.order || 99) - (b.order || 99));
 
   return (
     <section className="relative overflow-hidden py-14 sm:py-20 bg-gradient-to-b from-neutral-900 via-neutral-950 to-black text-white border-t border-b border-neutral-800">
@@ -257,9 +259,12 @@ export const CompactFooterSocialIcons: React.FC<{
   channels?: SocialChannel[];
   className?: string;
 }> = ({ channels = OFFICIAL_SOCIAL_CHANNELS, className = '' }) => {
+  const activeChannels = [...channels]
+    .filter(c => c.enabled !== false && c.placements?.footer !== false)
+    .sort((a, b) => (a.order || 99) - (b.order || 99));
   return (
     <div className={`flex flex-wrap items-center gap-2.5 sm:gap-3 ${className}`}>
-      {channels.map(channel => (
+      {activeChannels.map(channel => (
         <a
           key={channel.id}
           href={channel.url}
@@ -288,7 +293,9 @@ export const MobileSocialConnect: React.FC<{
   mode?: 'compact' | 'full';
 }> = ({ channels = OFFICIAL_SOCIAL_CHANNELS, mode = 'compact' }) => {
   const { t } = useLanguage();
-  const activeChannels = channels.filter(c => c.enabled !== false);
+  const activeChannels = [...channels]
+    .filter(c => c.enabled !== false && c.placements?.mobileApp !== false)
+    .sort((a, b) => (a.order || 99) - (b.order || 99));
 
   if (mode === 'compact') {
     return (

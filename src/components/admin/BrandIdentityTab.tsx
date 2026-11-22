@@ -22,6 +22,7 @@ export const BrandIdentityTab: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Form State
   const [brandName, setBrandName] = useState('PHYSICS FORWARD');
@@ -92,7 +93,8 @@ export const BrandIdentityTab: React.FC = () => {
       setTimeout(() => setSavedSuccess(false), 4000);
     } catch (err) {
       console.error('Failed to update brand identity', err);
-      alert(t('ব্র্যান্ড সেটিংস সংরক্ষণ ব্যর্থ হয়েছে!', 'Failed to save brand settings!'));
+      setErrorMsg(t('ব্র্যান্ড সেটিংস সংরক্ষণ ব্যর্থ হয়েছে!', 'Failed to save brand settings!'));
+      setTimeout(() => setErrorMsg(null), 4000);
     } finally {
       setSaving(false);
     }
@@ -128,6 +130,11 @@ export const BrandIdentityTab: React.FC = () => {
           <div className="px-4 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-1.5 animate-in fade-in">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             <span>{t('সেন্ট্রাল ডেটাবেসে সফলভাবে সংরক্ষিত!', 'Saved to Central DB!')}</span>
+          </div>
+        )}
+        {errorMsg && (
+          <div className="px-4 py-2 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs font-bold">
+            {errorMsg}
           </div>
         )}
       </div>

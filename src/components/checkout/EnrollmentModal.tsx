@@ -11,7 +11,7 @@ import {
   CreditCard,
   Building2,
   ShieldCheck,
-  Tag,
+  Clock,
   Phone,
   ArrowRight,
   Download
@@ -37,7 +37,9 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
   const [couponApplied, setCouponApplied] = useState(false);
   const [couponError, setCouponError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<PaymentOrder | null>(null);
+  const [requiresVerification, setRequiresVerification] = useState(false);
 
   const finalAmount = Math.max(0, course.price - discountAmount);
 
@@ -53,13 +55,14 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
       } else {
         setCouponError(t('অবৈধ কুপন কোড!', 'Invalid coupon code!'));
       }
-    } catch (e) {
+    } catch {
       setCouponError('Error verifying coupon');
     }
   };
 
   const handleProcessPayment = async () => {
     setIsProcessing(true);
+    setSubmitError(null);
     try {
       const res = await api.createOrder({
         studentId: user?.id || 'user-student-rahul',
@@ -74,13 +77,23 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
 
       if (res.success && res.order) {
         setCompletedOrder(res.order);
-        try {
-          confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
-        } catch (e) {}
+        const isPending = Boolean(res.requiresVerification || res.order.status === 'pending');
+        setRequiresVerification(isPending);
+        if (!isPending) {
+          try {
+            confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+          } catch {
+            // ignore confetti failures
+          }
+        }
         onSuccess(res.order);
       }
     } catch (err) {
-      console.error(err);
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : t('অর্ডার তৈরি করা যায়নি। অনুগ্রহ করে লগইন বা সংযোগ যাচাই করুন।', 'Could not create order. Please sign in and retry.')
+      );
     } finally {
       setIsProcessing(false);
     }
@@ -90,16 +103,30 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
         <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 border border-neutral-200 shadow-2xl space-y-6 text-center">
-          <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
-            <CheckCircle2 className="w-10 h-10" />
+          <div
+            className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center ${
+              requiresVerification ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-600'
+            }`}
+          >
+            {requiresVerification ? <Clock className="w-9 h-9" /> : <CheckCircle2 className="w-10 h-10" />}
           </div>
 
           <div className="space-y-1">
             <h3 className="text-2xl font-black text-neutral-900">
-              {t('পেমেন্ট ও এনরোলমেন্ট সফল হয়েছে! 🎉', 'Enrollment Confirmed! 🎉')}
+              {requiresVerification
+                ? t('অর্ডার গৃহীত — পেমেন্ট যাচাইকরণ বাকি', 'Order Created — Pending Verification')
+                : t('পেমেন্ট ও এনরোলমেন্ট সফল হয়েছে!', 'Enrollment Confirmed!')}
             </h3>
             <p className="text-xs text-neutral-500">
-              {t('তোমার ব্যাচে যোগদান সম্পন্ন হয়েছে। ক্লাসের সময়সূচী ড্যাশবোর্ডে দৃশ্যমান।', 'You have been enrolled into the batch. Class schedule is now active in your dashboard.')}
+              {requiresVerification
+                ? t(
+                    'লাইভ পেমেন্ট গেটওয়ে কনফিগার করা না থাকায় এই অর্ডারটি পেন্ডিং রয়েছে। অ্যাডমিন বা কন্টাই ডেস্ক থেকে পেমেন্ট যাচাই হওয়ার সাথে সাথেই কোর্স অ্যাক্সেস সক্রিয় হবে।',
+                    'External payment gateway credentials are not connected in this environment. This order is recorded as PENDING verification and unlocks automatically once Admin verifies payment.'
+                  )
+                : t(
+                    'তোমার ব্যাচে যোগদান সম্পন্ন হয়েছে। ক্লাসের সময়সূচী ড্যাশবোর্ডে দৃশ্যমান।',
+                    'You have been enrolled into the batch. Class schedule is now active in your dashboard.'
+                  )}
             </p>
           </div>
 
@@ -110,15 +137,21 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
               <span className="font-bold text-neutral-900">{completedOrder.invoiceNumber}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-neutral-500">Transaction ID:</span>
+              <span className="text-neutral-500">Order Reference:</span>
               <span className="text-neutral-800">{completedOrder.transactionId}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-neutral-500">Status:</span>
+              <span className={`font-bold uppercase ${requiresVerification ? 'text-amber-700' : 'text-emerald-700'}`}>
+                {completedOrder.status}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-neutral-500">Course:</span>
               <span className="text-neutral-800">{completedOrder.courseTitle}</span>
             </div>
             <div className="flex justify-between text-sm font-sans font-black text-neutral-900 pt-2 border-t border-neutral-200">
-              <span>Paid Amount:</span>
+              <span>{requiresVerification ? 'Payable Amount:' : 'Paid Amount:'}</span>
               <span className="text-[#FF9933]">₹{completedOrder.amount}</span>
             </div>
           </div>
@@ -127,7 +160,7 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
             <button
               onClick={() => {
                 const receiptContent = `=========================================
-PHYSICS FORWARD - OFFICIAL INVOICE RECEIPT
+PHYSICS FORWARD - OFFICIAL ORDER SLIP
 Website: https://physicsforward.in
 Contact / Helpline: +91 8972263462
 Email: suman.acharya.980967@outlook.com
@@ -135,16 +168,16 @@ Contai, Purba Medinipur, West Bengal
 =========================================
 
 Invoice No    : ${completedOrder.invoiceNumber}
-Transaction ID: ${completedOrder.transactionId}
+Order Ref     : ${completedOrder.transactionId}
 Student Name  : ${completedOrder.studentName}
 Course Name   : ${completedOrder.courseTitle}
 Payment Mode  : ${completedOrder.paymentMethod}
-Amount Paid   : INR ${completedOrder.amount}/-
-Status        : SUCCESSFUL & ENROLLED
+Amount        : INR ${completedOrder.amount}/-
+Status        : ${requiresVerification ? 'PENDING VERIFICATION' : 'COMPLETED & ENROLLED'}
 Issued Date   : ${new Date().toLocaleDateString('en-IN')}
 
 =========================================
-Thank you for joining PHYSICS FORWARD!
+Thank you for choosing PHYSICS FORWARD!
 Understand Physics. Move Forward.
 =========================================`;
 
@@ -320,8 +353,13 @@ Understand Physics. Move Forward.
           </div>
         )}
 
-        {/* Submit / Pay Button */}
-        <div className="pt-2">
+        {/* Submit / Order Button */}
+        <div className="pt-2 space-y-2">
+          {submitError && (
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+              {submitError}
+            </div>
+          )}
           <button
             type="button"
             disabled={isProcessing}
@@ -330,14 +368,21 @@ Understand Physics. Move Forward.
           >
             <span>
               {isProcessing
-                ? t('প্রসেসিং হচ্ছে...', 'Processing Payment...')
-                : t(`₹${finalAmount} টাকা পেমেন্ট নিশ্চিত করো`, `Confirm Payment & Enroll (₹${finalAmount})`)}
+                ? t('অর্ডার প্রসেস হচ্ছে...', 'Submitting Order...')
+                : finalAmount === 0
+                ? t('ফ্রি এনরোলমেন্ট নিশ্চিত করুন', 'Confirm Free Enrollment')
+                : t(`অর্ডার তৈরি করুন (₹${finalAmount})`, `Submit Enrollment Order (₹${finalAmount})`)}
             </span>
             <ArrowRight className="w-4 h-4" />
           </button>
-          <p className="text-center text-[11px] text-neutral-400 mt-2 flex items-center justify-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{t('নিরাপদ ও নির্ভরযোগ্য পেমেন্ট গেটওয়ে • তৎক্ষণাৎ রসিদ প্রদান', 'Secure 256-bit encrypted checkout with instant invoice')}</span>
+          <p className="text-center text-[11px] text-neutral-500 mt-1 flex items-center justify-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>
+              {t(
+                'সার্ভার-যাচাইকৃত অর্ডার লেজার • লাইভ গেটওয়ে না থাকলে অ্যাডমিন যাচাইয়ের পর এনরোলমেন্ট সক্রিয় হয়',
+                'Server-verified order ledger • Paid orders verify via webhook or Admin confirmation'
+              )}
+            </span>
           </p>
         </div>
       </div>

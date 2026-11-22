@@ -1,41 +1,63 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useTheme } from '../../context/ThemeContext';
 import {
   Program,
   Course,
   Batch,
   LiveClass,
   RecordedClass,
+  StudyMaterial,
   Exam,
-  StudentDoubt
+  ExamAttempt,
+  Assignment,
+  AssignmentSubmission,
+  AttendanceRecord,
+  StudentAttendanceSummary,
+  StudentDoubt,
+  StudentProgress,
+  Board,
+  ClassLevel,
+  Medium,
+  AppSettings,
+  AppNotification
 } from '../../types';
 import { api } from '../../services/api';
 import { MobileSocialConnect } from '../social/OfficialSocialChannels';
+import { CourseExperienceView } from '../student/CourseExperienceView';
+import { PhysicsTools } from '../student/PhysicsTools';
+import { MobileAuthScreen } from './MobileAuthScreen';
+import { MobileSearchModal } from './MobileSearchModal';
+import { MobileLearningTab, MobileLearningSubTab } from './MobileLearningTab';
+import { MobilePracticeTab } from './MobilePracticeTab';
+import { MobileProfileSupportTab } from './MobileProfileSupportTab';
 import {
   Home,
   BookOpen,
-  Video,
+  Layers,
   Award,
-  Menu,
+  Wrench,
   Bell,
   Play,
-  Clock,
   Wifi,
+  WifiOff,
   Battery,
   ChevronLeft,
   Search,
-  Sparkles,
-  Zap,
-  CheckCircle2,
   MessageSquare,
-  Send,
-  Radio,
   FileText,
-  Layers,
-  GraduationCap,
+  Download,
+  User as UserIcon,
+  Sun,
+  Moon,
+  RefreshCw,
+  CheckCheck,
+  Radio,
   ArrowRight
 } from 'lucide-react';
+
+type MobileMainTab = 'home' | 'learning' | 'programs' | 'practice' | 'toolkit' | 'profile';
 
 interface MobileAppViewProps {
   programs?: Program[];
@@ -43,11 +65,37 @@ interface MobileAppViewProps {
   batches: Batch[];
   liveClasses: LiveClass[];
   recordedClasses: RecordedClass[];
+  studyMaterials?: StudyMaterial[];
   exams: Exam[];
+  assignments?: Assignment[];
+  boards?: Board[];
+  classes?: ClassLevel[];
+  mediums?: Medium[];
+  settings?: AppSettings;
+  notifications?: AppNotification[];
+  onRefreshData?: () => void;
   onSelectCourse: (course: Course) => void;
   onOpenExam: (exam: Exam) => void;
   onOpenVideo: (video: RecordedClass) => void;
   onExitMobile: () => void;
+}
+
+const OFFLINE_CACHE_KEY = 'pf_mobile_cache_v1';
+
+interface SafeOfflineCache {
+  cachedAt: string;
+  programs: Program[];
+  liveClasses: LiveClass[];
+  studyMaterials: Pick<StudyMaterial, 'id' | 'title' | 'titleBn' | 'category' | 'subject' | 'chapter' | 'chapterBn' | 'fileSize' | 'pages' | 'published' | 'archived'>[];
+}
+
+function sanitizeExternalUrl(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/api/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    return trimmed;
+  }
+  return null;
 }
 
 export const MobileAppView: React.FC<MobileAppViewProps> = ({
@@ -56,603 +104,1001 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
   batches = [],
   liveClasses = [],
   recordedClasses = [],
+  studyMaterials = [],
   exams = [],
+  assignments = [],
+  boards = [],
+  classes = [],
+  mediums = [],
+  settings,
+  notifications = [],
+  onRefreshData,
   onSelectCourse,
   onOpenExam,
   onOpenVideo,
   onExitMobile
 }) => {
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, lang, setLanguage } = useLanguage();
+  const { resolvedTheme, toggleTheme } = useTheme();
 
-  const [mobileTab, setMobileTab] = useState<'home' | 'batches' | 'live' | 'exams' | 'doubts' | 'more'>('home');
+  const [mobileTab, setMobileTab] = useState<MobileMainTab>('home');
+  const [learningSubTab, setLearningSubTab] = useState<MobileLearningSubTab>('courses');
+  const [learningTrigger, setLearningTrigger] = useState(0);
+
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedProgramId, setSelectedProgramId] = useState<string>('all');
+  const [programCourseSearch, setProgramCourseSearch] = useState('');
+  const [activeCourseView, setActiveCourseView] = useState<{ courseId: string; lessonId?: string } | null>(null);
+  const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);
 
-  // Doubts state
+  // Student live data
+  const [progress, setProgress] = useState<StudentProgress | null>(null);
+  const [attendanceSummary, setAttendanceSummary] = useState<StudentAttendanceSummary | null>(null);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+  const [submissions, setSubmissions] = useState<AssignmentSubmission[]>([]);
+  const [examAttempts, setExamAttempts] = useState<ExamAttempt[]>([]);
   const [doubts, setDoubts] = useState<StudentDoubt[]>([]);
-  const [doubtText, setDoubtText] = useState('');
-  const [doubtChapter, setDoubtChapter] = useState('Current Electricity');
-  const [isSubmittingDoubt, setIsSubmittingDoubt] = useState(false);
-  const [doubtToast, setDoubtToast] = useState(false);
+  const [studentSyncError, setStudentSyncError] = useState<string | null>(null);
 
-  const loadDoubts = async () => {
+  // Offline awareness (non-sensitive schedule/public metadata only)
+  const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [offlineCache, setOfflineCache] = useState<SafeOfflineCache | null>(() => {
     try {
-      const data = await api.getDoubts();
-      setDoubts(data);
-    } catch (e) {
-      console.warn('Doubts load warning', e);
+      const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Cache only non-sensitive metadata cleanly
+  useEffect(() => {
+    if (programs.length === 0 && liveClasses.length === 0 && studyMaterials.length === 0) return;
+    const payload: SafeOfflineCache = {
+      cachedAt: new Date().toISOString(),
+      programs: programs.filter(p => p.active && !p.archived),
+      liveClasses: liveClasses.slice(0, 12),
+      studyMaterials: studyMaterials
+        .filter(m => !m.archived && m.published !== false)
+        .slice(0, 20)
+        .map(m => ({
+          id: m.id,
+          title: m.title,
+          titleBn: m.titleBn,
+          category: m.category,
+          subject: m.subject,
+          chapter: m.chapter,
+          chapterBn: m.chapterBn,
+          fileSize: m.fileSize,
+          pages: m.pages,
+          published: m.published,
+          archived: m.archived
+        }))
+    };
+    setOfflineCache(payload);
+    try {
+      localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [programs, liveClasses, studyMaterials]);
+
+  const refreshStudentState = async () => {
+    if (!user?.id) return;
+    setStudentSyncError(null);
+    try {
+      const [prog, attRes, subRes, attemptsRes, doubtsRes] = await Promise.all([
+        api.getProgress(user.id),
+        api.getAttendance({ studentId: user.id }),
+        api.getAssignmentSubmissions(),
+        api.getExamAttempts(user.id),
+        api.getDoubts(user.id)
+      ]);
+      if (prog) setProgress(prog);
+      if (attRes?.summary) setAttendanceSummary(attRes.summary);
+      if (Array.isArray(attRes?.records)) setAttendanceRecords(attRes.records);
+      if (Array.isArray(subRes)) setSubmissions(subRes);
+      if (Array.isArray(attemptsRes)) setExamAttempts(attemptsRes);
+      if (Array.isArray(doubtsRes)) setDoubts(doubtsRes);
+    } catch {
+      setStudentSyncError(t('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন রয়েছে।', 'Could not sync student progress right now.'));
     }
   };
 
   useEffect(() => {
-    loadDoubts();
-    const interval = setInterval(loadDoubts, 6000);
+    if (!user?.id) return;
+    refreshStudentState();
+    const interval = setInterval(() => {
+      api.getDoubts(user.id).then(d => setDoubts(d)).catch(() => {});
+    }, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [user?.id]);
 
-  const handleSendDoubt = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!doubtText.trim()) return;
-    setIsSubmittingDoubt(true);
+  const jumpToLearning = (sub: MobileLearningSubTab) => {
+    setActiveCourseView(null);
+    setLearningSubTab(sub);
+    setLearningTrigger(c => c + 1);
+    setMobileTab('learning');
+  };
+
+  const isSectionEnabled = (sectionId: string) => {
+    const secs = settings?.mobileCms?.sections;
+    if (!secs || secs.length === 0) return true;
+    const match = secs.find(s => s.id === sectionId);
+    return match ? match.enabled : true;
+  };
+
+  const activePrograms = useMemo(
+    () =>
+      (programs.length > 0 ? programs : offlineCache?.programs || [])
+        .filter(p => p && p.active && !p.archived && p.displayOnApp !== false)
+        .sort((a, b) => (a.order || 999) - (b.order || 999)),
+    [programs, offlineCache]
+  );
+
+  const appCourses = useMemo(
+    () =>
+      (courses || [])
+        .filter(c => !c.archived && c.published !== false && c.displayOnApp !== false)
+        .filter(c => (selectedProgramId === 'all' ? true : c.programId === selectedProgramId))
+        .filter(c => {
+          const q = programCourseSearch.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            c.title.toLowerCase().includes(q) ||
+            c.titleBn.toLowerCase().includes(q) ||
+            (c.subject || '').toLowerCase().includes(q)
+          );
+        })
+        .sort((a, b) => (a.order || 999) - (b.order || 999)),
+    [courses, selectedProgramId, programCourseSearch]
+  );
+
+  const selectedProgramObj = activePrograms.find(p => p.id === selectedProgramId);
+  const effectiveLive = liveClasses.length > 0 ? liveClasses : offlineCache?.liveClasses || [];
+  const nextLive = effectiveLive.find(l => l.status === 'live') || effectiveLive.find(l => l.status === 'upcoming') || effectiveLive[0];
+  const unreadNotifCount = notifications.filter(n => !n.read).length;
+
+  // Derived student metrics
+  const enrolledCourses = courses.filter(
+    c =>
+      !c.archived &&
+      (Boolean(c.isFree || c.price === 0) ||
+        Boolean(user?.enrolledCourseIds?.includes(c.id)) ||
+        Boolean(c.programId && user?.enrolledProgramIds?.includes(c.programId)))
+  );
+  const totalLessonsAcrossEnrolled = enrolledCourses.reduce(
+    (sum, c) => sum + (c.syllabus || []).reduce((s, ch) => s + (ch.lessons?.length || 0), 0),
+    0
+  );
+  const completedLessonsCount = (progress?.completedLessonIds || []).length;
+  const overallProgressPct =
+    totalLessonsAcrossEnrolled > 0
+      ? Math.min(100, Math.round((completedLessonsCount / totalLessonsAcrossEnrolled) * 100))
+      : 0;
+  const pendingAssignmentsCount = assignments.filter(
+    a => a.status !== 'closed' && !submissions.some(s => s.assignmentId === a.id && s.studentId === user?.id)
+  ).length;
+  const currentClassName =
+    classes.find(c => c.id === user?.classId)?.name || user?.currentBatchName || 'WBCHSE / Foundation';
+
+  const handleMarkNotificationRead = async (notif: AppNotification) => {
     try {
-      const res = await api.submitDoubt({
-        studentId: user?.id || 'user-student-rahul',
-        studentName: user?.name || 'Rahul Das',
-        studentPhone: user?.phone || '8972263462',
-        chapter: doubtChapter,
-        subject: 'Physics',
-        questionText: doubtText
-      });
-      if (res.doubts) {
-        setDoubts(res.doubts);
-      }
-      setDoubtText('');
-      setDoubtToast(true);
-      setTimeout(() => setDoubtToast(false), 3000);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setIsSubmittingDoubt(false);
+      await api.markNotificationsRead({ notificationId: notif.id });
+      onRefreshData?.();
+    } catch {
+      // ignore
+    }
+    setNotificationOpen(false);
+    if (notif.type === 'live') jumpToLearning('live');
+    else if (notif.type === 'exam') jumpToLearning('exams');
+    else if (notif.type === 'material') jumpToLearning('materials');
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markNotificationsRead({ all: true });
+      onRefreshData?.();
+    } catch {
+      // ignore
     }
   };
 
-  const nextLive = liveClasses[0];
-
-  const activePrograms = (programs || [])
-    .filter(p => p && p.active && !p.archived && p.displayOnApp !== false)
-    .sort((a, b) => (a.order || 999) - (b.order || 999));
-
-  const appCourses = (courses || [])
-    .filter(c => !c.archived && c.published !== false && c.displayOnApp !== false)
-    .filter(c => {
-      if (selectedProgramId === 'all') return true;
-      return c.programId === selectedProgramId;
-    })
-    .sort((a, b) => (a.order || 999) - (b.order || 999));
-
-  const selectedProgramObj = activePrograms.find(p => p.id === selectedProgramId);
-
   return (
     <div className="flex flex-col items-center justify-center p-0 sm:p-6 bg-neutral-900 min-h-screen">
-      {/* Top Controls Bar */}
+      {/* Top Preview Frame Controls */}
       <div className="w-full max-w-sm px-4 py-2 sm:p-0 sm:mb-3 flex items-center justify-between text-white text-xs bg-black/60 sm:bg-transparent">
         <button
+          type="button"
           onClick={onExitMobile}
-          className="flex items-center gap-1 text-[#FF9933] font-bold hover:underline"
+          className="flex items-center gap-1 text-[#FF9933] font-bold hover:underline min-h-[36px]"
         >
           <ChevronLeft className="w-4 h-4" />
-          <span>{t('ওয়েব ভিউতে ফিরে যাও', 'Return to Website')}</span>
+          <span>{t('ওয়েবসাইটে ফিরে যাও', 'Return to Website')}</span>
         </button>
-        <span className="text-emerald-400 font-mono text-[10px] flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-          Central API Connected
+        <span className={`font-mono text-[10px] flex items-center gap-1 ${isOnline ? 'text-emerald-400' : 'text-amber-400'}`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+          {isOnline ? 'Central API Synced' : 'Offline Mode'}
         </span>
       </div>
 
-      {/* Phone Frame Device Container */}
-      <div className="w-full sm:max-w-[390px] h-screen sm:h-[800px] bg-black sm:rounded-[44px] p-0 sm:p-3 sm:shadow-2xl sm:border-4 sm:border-neutral-700 relative flex flex-col overflow-hidden">
-        {/* Dynamic Island / Speaker Notch (Desktop frame only) */}
+      {/* Smartphone Shell */}
+      <div className="w-full sm:max-w-[395px] h-screen sm:h-[820px] bg-black sm:rounded-[44px] p-0 sm:p-3 sm:shadow-2xl sm:border-4 sm:border-neutral-700 relative flex flex-col overflow-hidden">
+        {/* Desktop Speaker Notch */}
         <div className="hidden sm:flex absolute top-4 left-1/2 -translate-x-1/2 w-28 h-4 bg-neutral-900 rounded-full z-30 items-center justify-center">
-          <div className="w-2.5 h-2.5 rounded-full bg-neutral-950 border border-neutral-800"></div>
+          <div className="w-2.5 h-2.5 rounded-full bg-neutral-950 border border-neutral-800" />
         </div>
 
-        {/* Status Bar */}
+        {/* Device Status Bar */}
         <div className="h-7 w-full pt-1 px-4 sm:px-5 flex items-center justify-between text-[11px] font-bold text-white z-20 shrink-0 bg-black">
-          <span>৭:০০ PM</span>
+          <span className="tabular-nums">{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           <div className="flex items-center gap-2 text-neutral-300">
             <span className="text-[9px] text-emerald-400 font-normal">5G</span>
-            <Wifi className="w-3.5 h-3.5" />
+            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5 text-amber-400" />}
             <Battery className="w-4 h-4 text-emerald-400" />
           </div>
         </div>
 
         {/* Screen Content Viewport */}
-        <div className="flex-1 bg-neutral-50 rounded-none sm:rounded-[32px] overflow-y-auto flex flex-col justify-between text-neutral-900 relative">
-          {/* Mobile App Header */}
-          <div className="p-3.5 bg-white border-b border-neutral-200 flex items-center justify-between sticky top-0 z-10">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#FF9933] to-amber-500 text-black font-extrabold flex items-center justify-center text-sm shadow-sm">
-                P
-              </div>
-              <div>
-                <h4 className="font-extrabold text-xs leading-none">PHYSICS FORWARD</h4>
-                <p className="text-[10px] text-neutral-500">{user?.name || 'Rahul Das'}</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">
-                Cloud Sync
-              </span>
-              <button
-                onClick={() => setNotificationOpen(!notificationOpen)}
-                className="p-1.5 rounded-full bg-neutral-100 text-neutral-600 relative hover:bg-neutral-200 transition-colors"
-              >
-                <Bell className="w-4 h-4" />
-                <span className="w-2 h-2 rounded-full bg-red-500 absolute top-1 right-1"></span>
-              </button>
-            </div>
-          </div>
-
-          {/* Notification Dropdown Overlay */}
-          {notificationOpen && (
-            <div className="absolute top-14 left-3 right-3 bg-neutral-900 text-white p-3.5 rounded-2xl shadow-xl z-30 text-xs space-y-2 border border-neutral-700 animate-in fade-in">
-              <div className="flex justify-between font-bold text-[11px] text-[#FF9933]">
-                <span>পুশ নোটিফিকেশন (Push Alerts)</span>
-                <button onClick={() => setNotificationOpen(false)}>✕</button>
-              </div>
-              <div className="space-y-1.5 text-[11px]">
-                <p className="text-neutral-200">
-                  📢 <strong className="text-white">লাইভ ক্লাস:</strong> {nextLive ? nextLive.titleBn : 'চলতড়িৎ স্পেশাল ক্লাস'}
-                </p>
-                <p className="text-neutral-400 text-[10px]">
-                  সেন্ট্রাল ডেটাবেস থেকে রিয়েল-টাইমে পাঠানো হয়েছে।
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Tab Views */}
-          <div className="p-3.5 space-y-3.5 flex-1">
-            {/* 1. HOME TAB */}
-            {mobileTab === 'home' && (
-              <div className="space-y-3.5">
-                {/* Live Banner */}
-                {nextLive && (
-                  <div className="bg-gradient-to-r from-neutral-900 via-neutral-800 to-black text-white p-3.5 rounded-2xl shadow-sm space-y-2 border border-neutral-800">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-red-400 bg-red-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 border border-red-800/40">
-                        <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>
-                        লাইভ সেশন (Live)
-                      </span>
-                      <span className="text-[10px] text-neutral-400">{nextLive.durationMinutes} mins</span>
-                    </div>
-                    <h4 className="text-xs font-bold leading-tight">
-                      {nextLive.titleBn || nextLive.title}
+        <div className="flex-1 bg-neutral-50 dark:bg-neutral-950 text-neutral-900 dark:text-zinc-100 rounded-none sm:rounded-[32px] overflow-hidden flex flex-col relative">
+          {!user ? (
+            <MobileAuthScreen
+              brandName={settings?.brandName}
+              tagline={settings?.tagline}
+              boards={boards}
+              classes={classes}
+              mediums={mediums}
+            />
+          ) : (
+            <>
+              {/* Compact App Header */}
+              <div className="px-3.5 py-2.5 bg-white dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 shrink-0 z-10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseView(null);
+                    setMobileTab('home');
+                  }}
+                  className="flex items-center gap-2 min-w-0 text-left"
+                >
+                  <div className="w-8 h-8 rounded-xl bg-[#FF9933] text-black font-black flex items-center justify-center text-xs shrink-0">
+                    PF
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-black text-xs leading-none truncate">
+                      {settings?.brandName || 'PHYSICS FORWARD'}
                     </h4>
-                    <p className="text-[10px] text-neutral-400">শিক্ষক: {nextLive.teacherName}</p>
-                    <a
-                      href={nextLive.meetUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block w-full py-2 bg-[#FF9933] hover:bg-[#ffaa55] text-black font-extrabold text-[11px] rounded-xl text-center shadow-xs transition-colors"
-                    >
-                      গুগল মিটে যোগ দিন (Join Meet)
-                    </a>
+                    <p className="text-[10px] text-neutral-500 truncate mt-0.5">{currentClassName}</p>
                   </div>
-                )}
+                </button>
 
-                {/* Continue Learning */}
-                {recordedClasses.length > 0 && (
-                  <div>
-                    <div className="flex justify-between items-center mb-1.5">
-                      <span className="text-xs font-bold text-neutral-800">পড়া চালিয়ে যাও (Recordings)</span>
-                      <span className="text-[10px] text-[#FF9933] font-bold">ভিডিও লাইব্রেরি</span>
-                    </div>
-                    <div
-                      onClick={() => onOpenVideo(recordedClasses[0])}
-                      className="bg-white p-2.5 rounded-2xl border border-neutral-200 flex items-center gap-3 cursor-pointer shadow-xs hover:border-[#FF9933] transition-all"
-                    >
-                      <div className="w-14 h-14 rounded-xl overflow-hidden relative shrink-0 bg-black">
-                        <img src={recordedClasses[0].thumbnail} className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                          <Play className="w-4 h-4 text-white fill-current" />
-                        </div>
-                      </div>
-                      <div className="overflow-hidden flex-1">
-                        <h5 className="text-xs font-bold truncate">{recordedClasses[0].titleBn}</h5>
-                        <p className="text-[10px] text-neutral-500">{recordedClasses[0].chapterBn}</p>
-                        <div className="w-24 h-1 bg-neutral-200 rounded-full mt-1.5 overflow-hidden">
-                          <div className="h-full bg-[#FF9933] w-2/3"></div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Direct Doubts Quick Ask Card */}
-                <div className="bg-orange-50 border border-orange-200 p-3 rounded-2xl text-xs space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-neutral-900 flex items-center gap-1">
-                      <MessageSquare className="w-3.5 h-3.5 text-[#FF9933]" />
-                      পদার্থবিজ্ঞান ডাউট আছে?
-                    </span>
-                    <button
-                      onClick={() => setMobileTab('doubts')}
-                      className="text-[10px] text-[#FF9933] font-extrabold hover:underline"
-                    >
-                      প্রশ্ন করো →
-                    </button>
-                  </div>
-                  <p className="text-[10px] text-neutral-600">
-                    সরাসরি সুব্রত স্যার বা সুমন স্যারের কাছে প্রশ্ন পাঠাও এবং উত্তর পাও।
-                  </p>
-                </div>
-
-                {/* Choose Your Program Carousel (Initial 7 Programs) */}
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold text-neutral-900 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-[#FF9933]" />
-                      <span>{t('প্রোগ্রাম নির্বাচন করো', 'Choose Your Program')}</span>
-                    </span>
-                    <span className="text-[10px] text-neutral-400 font-bold">
-                      {activePrograms.length} {t('প্রোগ্রাম', 'Programs')}
-                    </span>
-                  </div>
-
-                  {/* Horizontal Scrollable Program Cards */}
-                  <div className="flex gap-2.5 overflow-x-auto pb-1.5 -mx-1 px-1 scrollbar-none">
-                    {activePrograms.map(p => {
-                      const isSelected = selectedProgramId === p.id;
-                      const pCourses = courses.filter(c => c.programId === p.id && !c.archived && c.published !== false && c.displayOnApp !== false);
-                      return (
-                        <div
-                          key={p.id}
-                          onClick={() => setSelectedProgramId(isSelected ? 'all' : p.id)}
-                          className={`min-w-[170px] max-w-[170px] p-2.5 rounded-2xl border transition-all cursor-pointer shrink-0 flex flex-col justify-between ${
-                            isSelected
-                              ? 'bg-neutral-900 text-white border-neutral-900 shadow-md scale-[1.02]'
-                              : 'bg-white text-neutral-900 border-neutral-200 hover:border-[#FF9933]'
-                          }`}
-                        >
-                          <div>
-                            <div className="flex items-center justify-between text-[10px] font-bold mb-1">
-                              <span className={`px-1.5 py-0.5 rounded ${isSelected ? 'bg-[#FF9933] text-black font-extrabold' : 'bg-orange-50 text-[#FF9933]'}`}>
-                                {p.badge || p.name}
-                              </span>
-                              <span className="text-neutral-400">{p.duration}</span>
-                            </div>
-
-                            <h5 className="text-xs font-black truncate">{p.name}</h5>
-                            <p className={`text-[10px] truncate ${isSelected ? 'text-neutral-300' : 'text-neutral-500'}`}>
-                              {p.nameBn}
-                            </p>
-                          </div>
-
-                          <div className="mt-2 pt-2 border-t border-neutral-200/40 flex items-center justify-between">
-                            <div>
-                              <span className="text-[9px] block text-neutral-400">ফি</span>
-                              <span className={`text-xs font-black ${isSelected ? 'text-[#FF9933]' : 'text-neutral-900'}`}>
-                                ₹{p.basePrice}
-                              </span>
-                            </div>
-                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-neutral-800 text-neutral-200' : 'bg-neutral-100 text-neutral-600'}`}>
-                              {pCourses.length} {t('কোর্স', 'Course')}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Selected Program Flow Path Indicator */}
-                  {selectedProgramObj && (
-                    <div className="p-2 rounded-xl bg-orange-50/80 border border-orange-200/60 text-[10px] space-y-0.5">
-                      <span className="font-bold text-[#FF9933] uppercase text-[9px] block">
-                        {t('অ্যাকাডেমিক হায়ারার্কি', 'Academic Hierarchy')}
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setLanguage(lang === 'bn' ? 'en' : 'bn')}
+                    className="min-h-[38px] px-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[10px] font-extrabold"
+                    title="Language"
+                  >
+                    {lang === 'bn' ? 'EN' : 'বাং'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center"
+                    title="Theme"
+                  >
+                    {resolvedTheme === 'dark' ? <Sun className="w-4 h-4 text-[#FF9933]" /> : <Moon className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center"
+                    title="Search"
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNotificationOpen(prev => !prev)}
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center relative"
+                    title="Notifications"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotifCount > 0 && (
+                      <span className="min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center absolute -top-0.5 -right-0.5 tabular-nums">
+                        {unreadNotifCount}
                       </span>
-                      <p className="font-mono text-neutral-800 truncate" title={selectedProgramObj.flowPath}>
-                        {selectedProgramObj.flowPath || `${selectedProgramObj.name} → ${selectedProgramObj.subject || 'Physics'} → Courses → Chapters → Lessons → Tests`}
-                      </p>
-                    </div>
-                  )}
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCourseView(null);
+                      setMobileTab('profile');
+                    }}
+                    className={`min-h-[38px] min-w-[38px] rounded-xl overflow-hidden flex items-center justify-center border ${
+                      mobileTab === 'profile'
+                        ? 'border-[#FF9933] bg-orange-50 dark:bg-orange-950/40'
+                        : 'border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800'
+                    }`}
+                    title="Profile & Support"
+                  >
+                    {user.avatar ? (
+                      <img src={user.avatar} alt={user.name} className="w-8 h-8 object-cover" />
+                    ) : (
+                      <UserIcon className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
+              </div>
 
-                {/* Filtered Courses Section */}
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold text-neutral-800">
-                      {selectedProgramObj
-                        ? `${selectedProgramObj.name} কোর্সসমূহ (${appCourses.length})`
-                        : `জনপ্রিয় কোর্সসমূহ (${appCourses.length})`}
+              {/* Persistent Notification Drawer */}
+              {notificationOpen && (
+                <div className="absolute top-14 left-3 right-3 bg-neutral-900 text-white p-3.5 rounded-2xl shadow-2xl z-30 text-xs space-y-2.5 border border-neutral-700 max-h-80 overflow-y-auto">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-[#FF9933]">
+                      {t('নোটিফিকেশন', 'Notifications')} ({unreadNotifCount} unread)
                     </span>
-                    {selectedProgramId !== 'all' && (
-                      <button
-                        onClick={() => setSelectedProgramId('all')}
-                        className="text-[10px] text-[#FF9933] font-bold hover:underline"
-                      >
-                        {t('সকল দেখুন', 'Show All')}
+                    <div className="flex items-center gap-2">
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllRead}
+                          className="text-[10px] font-bold text-emerald-400 flex items-center gap-1"
+                        >
+                          <CheckCheck className="w-3 h-3" />
+                          <span>{t('সব পড়া', 'Mark all read')}</span>
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setNotificationOpen(false)} className="text-neutral-400 font-bold px-1">
+                        ✕
                       </button>
+                    </div>
+                  </div>
+                  <div className="space-y-2 divide-y divide-neutral-800">
+                    {notifications.length === 0 ? (
+                      <p className="text-neutral-400 text-[11px]">{t('কোনো নোটিফিকেশন নেই।', 'No notifications yet.')}</p>
+                    ) : (
+                      notifications.slice(0, 8).map(n => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => handleMarkNotificationRead(n)}
+                          className="w-full pt-2 first:pt-0 text-left space-y-0.5 block"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className={`text-xs font-bold ${n.read ? 'text-neutral-400' : 'text-white'}`}>
+                              {!n.read && <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#FF9933] mr-1.5" />}
+                              {t(n.titleBn || n.title, n.title)}
+                            </p>
+                            <span className="text-[9px] uppercase text-[#FF9933] shrink-0">{n.type}</span>
+                          </div>
+                          <p className="text-neutral-400 text-[10px] line-clamp-2">{t(n.messageBn || n.message, n.message)}</p>
+                        </button>
+                      ))
                     )}
                   </div>
+                </div>
+              )}
 
-                  {appCourses.length === 0 ? (
-                    <div className="bg-white p-4 rounded-2xl border border-dashed border-neutral-300 text-center text-xs text-neutral-500">
-                      {t('এই প্রোগ্রামে বর্তমানে কোনো কোর্স নেই।', 'No courses available for this program.')}
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {appCourses.map(c => {
-                        const isClosed = c.enrollmentOpen === false;
-                        const lessonCount =
-                          c.totalLessons ||
-                          (c.syllabus || []).reduce((acc, ch) => acc + (ch.lessons?.length || 0), 0);
-                        return (
-                          <div
-                            key={c.id}
-                            onClick={() => !isClosed && onSelectCourse(c)}
-                            className={`bg-white p-2.5 rounded-2xl border border-neutral-200 flex items-center justify-between transition-all shadow-xs ${
-                              isClosed ? 'opacity-75' : 'cursor-pointer hover:border-[#FF9933]'
-                            }`}
-                          >
-                            <div className="overflow-hidden max-w-[200px] space-y-0.5">
-                              <span className="text-[9px] font-bold text-[#FF9933] uppercase block truncate">
-                                {c.subject || 'Physics'} • {c.facultyName || 'Subrata Acharya, M.Sc.'}
-                              </span>
-                              <p className="text-xs font-bold text-neutral-900 truncate leading-snug">
-                                {c.titleBn || c.title}
-                              </p>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[11px] font-black text-neutral-900">
-                                  {c.isFree || c.price === 0 ? t('বিনামূল্যে', 'FREE') : `₹${c.price}`}
-                                </span>
-                                {c.originalPrice > c.price && (
-                                  <span className="text-[10px] text-neutral-400 line-through">₹{c.originalPrice}</span>
-                                )}
-                                <span className="text-[9px] text-neutral-500">
-                                  • {(c.syllabus || []).length} Ch · {lessonCount} L
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              disabled={isClosed}
-                              onClick={e => {
-                                e.stopPropagation();
-                                if (!isClosed) onSelectCourse(c);
-                              }}
-                              className={`text-[10px] px-3 py-1.5 rounded-xl shadow-xs shrink-0 font-black ${
-                                isClosed
-                                  ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
-                                  : 'bg-[#FF9933] hover:bg-[#ffaa55] text-black'
-                              }`}
-                            >
-                              {isClosed ? t('বন্ধ', 'Closed') : 'এনরোল'}
-                            </button>
-                          </div>
-                        );
-                      })}
+              {/* Global Authorized Search Overlay */}
+              <MobileSearchModal
+                isOpen={searchOpen}
+                onClose={() => setSearchOpen(false)}
+                onOpenCourse={(courseId, lessonId) => setActiveCourseView({ courseId, lessonId })}
+                onOpenVideo={videoId => {
+                  const found = recordedClasses.find(r => r.id === videoId);
+                  if (found) onOpenVideo(found);
+                }}
+                onDownloadMaterial={matId => {
+                  api.downloadMaterial(matId).catch(() => {});
+                }}
+                onOpenExam={examId => {
+                  const found = exams.find(ex => ex.id === examId);
+                  if (found) onOpenExam(found);
+                }}
+                onOpenQuestion={qId => {
+                  setActiveCourseView(null);
+                  setFocusedQuestionId(qId);
+                  setMobileTab('practice');
+                }}
+              />
+
+              {/* Scrollable Main Screen Area */}
+              {activeCourseView ? (
+                <div className="p-2.5 flex-1 overflow-y-auto overflow-x-hidden">
+                  <CourseExperienceView
+                    courseId={activeCourseView.courseId}
+                    initialLessonId={activeCourseView.lessonId}
+                    platform="mobile"
+                    onBack={() => {
+                      setActiveCourseView(null);
+                      refreshStudentState();
+                    }}
+                    onEnrollCourse={onSelectCourse}
+                    onStartExam={onOpenExam}
+                  />
+                </div>
+              ) : (
+                <div className="flex-1 overflow-y-auto overflow-x-hidden p-3.5 space-y-3.5">
+                  {/* Offline / Network Error Status Strip */}
+                  {(!isOnline || studentSyncError) && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[11px] flex items-center justify-between gap-2 text-amber-900 dark:text-amber-200">
+                      <span className="truncate">
+                        {!isOnline
+                          ? t('অফলাইন মোড — ক্যাশ করা ডেটা দেখানো হচ্ছে।', 'Offline — showing cached public schedules & toolkit.')
+                          : studentSyncError}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          refreshStudentState();
+                          onRefreshData?.();
+                        }}
+                        className="px-2 py-1 rounded-lg bg-white dark:bg-neutral-900 font-bold text-[10px] flex items-center gap-1 shrink-0"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Retry</span>
+                      </button>
                     </div>
                   )}
-                </div>
 
-                {/* Connect With Us Compact Section */}
-                <MobileSocialConnect mode="compact" />
-              </div>
-            )}
-
-            {/* 2. BATCHES TAB */}
-            {mobileTab === 'batches' && (
-              <div className="space-y-3">
-                <h4 className="text-xs font-bold text-neutral-800">আমার ব্যাচসমূহ ({batches.length})</h4>
-                {batches.map(b => (
-                  <div key={b.id} className="bg-white p-3 rounded-2xl border border-neutral-200 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-neutral-900">{b.nameBn || b.name}</span>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                        {b.status}
-                      </span>
-                    </div>
-                    <p className="text-neutral-500 text-[11px]">{b.scheduleBn || b.schedule}</p>
-                    <p className="text-[10px] text-[#FF9933] font-bold">শিক্ষক: {b.teacherName}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* 3. LIVE TAB */}
-            {mobileTab === 'live' && (
-              <div className="space-y-3">
-                <h4 className="text-xs font-bold text-neutral-800">লাইভ ক্লাস সূচি ({liveClasses.length})</h4>
-                {liveClasses.map(l => (
-                  <div key={l.id} className="bg-white p-3 rounded-2xl border border-neutral-200 space-y-2 text-xs">
-                    <span className="text-[10px] font-bold text-[#FF9933] bg-orange-50 px-2 py-0.5 rounded">
-                      {l.chapterBn || l.chapter}
-                    </span>
-                    <h5 className="font-bold text-neutral-900">{l.titleBn || l.title}</h5>
-                    <div className="flex items-center justify-between text-[10px] text-neutral-400">
-                      <span>Faculty: {l.teacherName}</span>
-                      <span>{l.durationMinutes} mins</span>
-                    </div>
-                    <a
-                      href={l.meetUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block py-1.5 bg-[#FF9933] text-black font-bold text-center rounded-xl text-[11px]"
-                    >
-                      মিটে যোগ দাও (Join)
-                    </a>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* 4. EXAMS TAB */}
-            {mobileTab === 'exams' && (
-              <div className="space-y-3">
-                <h4 className="text-xs font-bold text-neutral-800">অনলাইন মক টেস্ট ({exams.length})</h4>
-                {exams.map(e => (
-                  <div key={e.id} className="bg-white p-3 rounded-2xl border border-neutral-200 space-y-2 text-xs">
-                    <p className="font-bold text-neutral-900">{e.titleBn || e.title}</p>
-                    <div className="flex justify-between text-[11px] text-neutral-500">
-                      <span>{e.durationMinutes} মিনিট</span>
-                      <span>{e.totalMarks} নম্বর</span>
-                    </div>
-                    <button
-                      onClick={() => onOpenExam(e)}
-                      className="w-full py-1.5 bg-neutral-900 hover:bg-black text-white font-bold rounded-xl text-[11px] transition-colors"
-                    >
-                      পরীক্ষা শুরু করো (Start Test)
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* 5. DOUBTS TAB (MUTUAL REAL-TIME ECOSYSTEM CONNECTION) */}
-            {mobileTab === 'doubts' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-neutral-800">প্রশ্ন ও সমাধান ডেস্ক</h4>
-                  <span className="text-[10px] text-neutral-400">{doubts.length} Doubts</span>
-                </div>
-
-                {doubtToast && (
-                  <div className="p-2 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-xl">
-                    ✓ প্রশ্ন জমা হয়েছে! শিক্ষক পোর্টালে সরাসরি পৌঁছে গেছে।
-                  </div>
-                )}
-
-                {/* Ask Doubt Form */}
-                <form onSubmit={handleSendDoubt} className="bg-white p-3 rounded-2xl border border-neutral-200 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[11px] text-neutral-800">নতুন প্রশ্ন জিজ্ঞাসা করো:</span>
-                    <input
-                      type="text"
-                      placeholder="Chapter"
-                      value={doubtChapter}
-                      onChange={e => setDoubtChapter(e.target.value)}
-                      className="text-[10px] p-1 border rounded-lg w-28"
-                    />
-                  </div>
-                  <textarea
-                    rows={2}
-                    required
-                    value={doubtText}
-                    onChange={e => setDoubtText(e.target.value)}
-                    placeholder="পদার্থবিজ্ঞানের যে কোনো প্রশ্ন বা অঙ্কের সমস্যা লিখুন..."
-                    className="w-full p-2 text-xs rounded-xl border border-neutral-300 focus:outline-hidden focus:border-[#FF9933]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isSubmittingDoubt}
-                    className="w-full py-1.5 bg-[#FF9933] text-black font-extrabold text-[11px] rounded-xl flex items-center justify-center gap-1.5"
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>{isSubmittingDoubt ? 'পাঠানো হচ্ছে...' : 'শিক্ষককে প্রশ্ন পাঠাও'}</span>
-                  </button>
-                </form>
-
-                {/* Existing Doubts List */}
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {doubts.map(d => (
-                    <div key={d.id} className="bg-white p-2.5 rounded-2xl border border-neutral-200 text-xs space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[9px] font-bold text-[#FF9933] bg-orange-50 px-1.5 py-0.5 rounded">
-                          {d.chapter}
-                        </span>
-                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${d.status === 'answered' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                          {d.status === 'answered' ? '✓ উত্তর এসেছে' : '● অপেক্ষমাণ'}
-                        </span>
+                  {/* TAB 1: HOME DASHBOARD */}
+                  {mobileTab === 'home' && (
+                    <div className="space-y-3.5">
+                      {/* Personalized Welcome Card */}
+                      <div className="bg-white dark:bg-neutral-900 p-3.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase text-[#FF9933] block">
+                            {currentClassName}
+                          </span>
+                          <h3 className="text-sm font-black truncate">
+                            {t('স্বাগতম,', 'Welcome back,')} {user.name.split(' ')[0]}
+                          </h3>
+                          <p className="text-[10px] text-neutral-500 truncate">
+                            {user.currentBatchName || t('সমস্ত সিস্টেম সিঙ্ক করা আছে', 'All learning synced across devices')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setMobileTab('profile')}
+                          className="w-11 h-11 rounded-2xl bg-[#FF9933]/15 text-[#FF9933] font-black flex items-center justify-center shrink-0 overflow-hidden"
+                        >
+                          {user.avatar ? (
+                            <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
+                          ) : (
+                            user.name.charAt(0).toUpperCase()
+                          )}
+                        </button>
                       </div>
-                      <p className="font-medium text-neutral-800 text-[11px]">"{d.questionText}"</p>
-                      {d.teacherReply && (
-                        <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[10px] text-emerald-950">
-                          <p className="font-bold">শিক্ষকের উত্তর ({d.teacherName}):</p>
-                          <p className="mt-0.5">{d.teacherReply}</p>
+
+                      {/* Mobile CMS Ticker */}
+                      {(settings?.mobileCms?.announcementsTickerBn || settings?.mobileCms?.announcementsTicker) && (
+                        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-950 dark:text-amber-200 px-3 py-2 rounded-xl text-[10px] font-semibold flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-[#FF9933] text-black font-black uppercase text-[9px] shrink-0">
+                            Notice
+                          </span>
+                          <span className="truncate">
+                            {t(
+                              settings.mobileCms.announcementsTickerBn || settings.mobileCms.announcementsTicker || '',
+                              settings.mobileCms.announcementsTicker || settings.mobileCms.announcementsTickerBn || ''
+                            )}
+                          </span>
                         </div>
                       )}
+
+                      {/* Prominent Continue Learning Card */}
+                      {(() => {
+                        const resumeCourse = progress?.lastCourseId
+                          ? courses.find(c => c.id === progress.lastCourseId)
+                          : enrolledCourses[0];
+                        const resumeRec =
+                          recordedClasses.find(r => r.id === progress?.lastWatchedRecordingId) ||
+                          recordedClasses[0];
+                        const resumeLessonTitle =
+                          progress?.learningHistory?.[0]?.title || resumeRec?.titleBn || resumeRec?.title;
+                        const resumePos = progress?.lastLessonId
+                          ? progress?.videoPositions?.[progress.lastLessonId] || 0
+                          : resumeRec
+                          ? progress?.videoPositions?.[resumeRec.id] || 0
+                          : 0;
+
+                        if (!resumeCourse && !resumeRec) return null;
+
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (resumeCourse) {
+                                setActiveCourseView({
+                                  courseId: resumeCourse.id,
+                                  lessonId: progress?.lastLessonId
+                                });
+                              } else if (resumeRec) {
+                                onOpenVideo(resumeRec);
+                              }
+                            }}
+                            className="w-full bg-[#111111] text-white p-3.5 rounded-2xl border border-neutral-800 text-left space-y-2 hover:border-[#FF9933] transition-colors"
+                          >
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="font-black uppercase text-[#FF9933] flex items-center gap-1.5">
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>{t('পড়া চালিয়ে যাও', 'Continue Learning')}</span>
+                              </span>
+                              <span className="font-mono tabular-nums text-neutral-400">
+                                {resumePos > 0
+                                  ? `${Math.floor(resumePos / 60)}m ${resumePos % 60}s`
+                                  : t('রিজিউম', 'Resume')}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <h5 className="text-xs font-extrabold truncate">
+                                  {resumeLessonTitle || resumeCourse?.titleBn || resumeCourse?.title}
+                                </h5>
+                                <p className="text-[10px] text-neutral-400 truncate">
+                                  {resumeCourse ? t(resumeCourse.titleBn || resumeCourse.title, resumeCourse.title) : resumeRec?.chapterBn}
+                                </p>
+                              </div>
+                              <ArrowRight className="w-4 h-4 text-[#FF9933] shrink-0" />
+                            </div>
+                          </button>
+                        );
+                      })()}
+
+                      {/* 2x2 Quick Student Telemetry Cards */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => jumpToLearning('courses')}
+                          className="bg-white dark:bg-neutral-900 p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-left space-y-1 min-h-[76px]"
+                        >
+                          <span className="text-[10px] font-bold text-neutral-500 uppercase block">
+                            {t('কোর্স অগ্রগতি', 'Course Progress')}
+                          </span>
+                          <span className="text-base font-black text-[#FF9933] tabular-nums block">
+                            {overallProgressPct}%
+                          </span>
+                          <span className="text-[10px] text-neutral-500 tabular-nums">
+                            {completedLessonsCount}/{totalLessonsAcrossEnrolled || 0} {t('লেসন', 'Lessons')}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => jumpToLearning('attendance')}
+                          className="bg-white dark:bg-neutral-900 p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-left space-y-1 min-h-[76px]"
+                        >
+                          <span className="text-[10px] font-bold text-neutral-500 uppercase block">
+                            {t('উপস্থিতি', 'Attendance')}
+                          </span>
+                          <span className="text-base font-black tabular-nums block">
+                            {attendanceSummary?.attendanceRate !== null && attendanceSummary?.attendanceRate !== undefined
+                              ? `${attendanceSummary.attendanceRate}%`
+                              : typeof user.attendanceRate === 'number'
+                              ? `${user.attendanceRate}%`
+                              : '—'}
+                          </span>
+                          <span className="text-[10px] text-neutral-500 tabular-nums">
+                            {attendanceSummary ? `${attendanceSummary.presentCount}/${attendanceSummary.totalSessions}` : t('রিপোর্ট', 'View report')}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => jumpToLearning('assignments')}
+                          className="bg-white dark:bg-neutral-900 p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-left space-y-1 min-h-[76px]"
+                        >
+                          <span className="text-[10px] font-bold text-neutral-500 uppercase block">
+                            {t('বাকি অ্যাসাইনমেন্ট', 'Pending Tasks')}
+                          </span>
+                          <span className="text-base font-black tabular-nums block">
+                            {pendingAssignmentsCount}
+                          </span>
+                          <span className="text-[10px] text-[#FF9933] font-bold">
+                            {t('জমা দিন →', 'Submit →')}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => jumpToLearning('results')}
+                          className="bg-white dark:bg-neutral-900 p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-left space-y-1 min-h-[76px]"
+                        >
+                          <span className="text-[10px] font-bold text-neutral-500 uppercase block">
+                            {t('সাম্প্রতিক ফলাফল', 'Latest Result')}
+                          </span>
+                          <span className="text-base font-black tabular-nums block">
+                            {examAttempts[0] ? `${examAttempts[0].percentage}%` : '—'}
+                          </span>
+                          <span className="text-[10px] text-neutral-500 truncate block">
+                            {examAttempts[0] ? examAttempts[0].examTitle : t('কোনো পরীক্ষা নেই', 'No attempts')}
+                          </span>
+                        </button>
+                      </div>
+
+                      {/* Today's / Next Live Class */}
+                      {isSectionEnabled('sec-live') && nextLive && (
+                        <div className="bg-white dark:bg-neutral-900 p-3.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 space-y-2">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-extrabold uppercase text-[#FF9933] flex items-center gap-1">
+                              <Radio className="w-3.5 h-3.5" />
+                              <span>{nextLive.status === 'live' ? t('এখন লাইভ চলছে', 'Live Now') : t('পরবর্তী লাইভ ক্লাস', 'Upcoming Live Class')}</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => jumpToLearning('live')}
+                              className="font-bold text-neutral-500 hover:text-[#FF9933]"
+                            >
+                              {t('সব দেখুন →', 'All Live →')}
+                            </button>
+                          </div>
+                          <h5 className="text-xs font-extrabold">{t(nextLive.titleBn || nextLive.title, nextLive.title)}</h5>
+                          <p className="text-[10px] text-neutral-500">
+                            {nextLive.teacherName} · {nextLive.durationMinutes} min
+                          </p>
+                          {sanitizeExternalUrl(nextLive.meetUrl) && (
+                            <a
+                              href={sanitizeExternalUrl(nextLive.meetUrl)!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[42px] flex items-center justify-center rounded-xl bg-[#FF9933] text-black font-black text-xs"
+                            >
+                              {t('ক্লাসে যোগ দিন', 'Join Live Session')}
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Upcoming Exams Strip */}
+                      {exams.filter(e => !e.archived && e.status !== 'completed').length > 0 && (
+                        <div className="bg-white dark:bg-neutral-900 p-3.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-extrabold">{t('আসন্ন পরীক্ষা', 'Upcoming Exams')}</span>
+                            <button type="button" onClick={() => jumpToLearning('exams')} className="text-[#FF9933] font-bold">
+                              {t('সব পরীক্ষা →', 'All Exams →')}
+                            </button>
+                          </div>
+                          {exams
+                            .filter(e => !e.archived && e.status !== 'completed')
+                            .slice(0, 2)
+                            .map(ex => (
+                              <div
+                                key={ex.id}
+                                className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-bold truncate">{t(ex.titleBn || ex.title, ex.title)}</p>
+                                  <p className="text-[10px] text-neutral-500 tabular-nums">
+                                    {ex.durationMinutes} min · {ex.totalMarks} Marks
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenExam(ex)}
+                                  className="min-h-[38px] px-3 rounded-xl bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black font-bold text-[11px] shrink-0"
+                                >
+                                  {t('শুরু', 'Start')}
+                                </button>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+
+                      {/* Recent Study Materials */}
+                      {(studyMaterials.length > 0 || (offlineCache?.studyMaterials?.length || 0) > 0) && (
+                        <div className="bg-white dark:bg-neutral-900 p-3.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-extrabold">{t('সাম্প্রতিক নোটস ও PDF', 'Recent Study Materials')}</span>
+                            <button type="button" onClick={() => jumpToLearning('materials')} className="text-[#FF9933] font-bold">
+                              {t('সব দেখুন →', 'Browse →')}
+                            </button>
+                          </div>
+                          {(studyMaterials.length > 0 ? studyMaterials : offlineCache?.studyMaterials || [])
+                            .filter(m => !m.archived && m.published !== false)
+                            .slice(0, 2)
+                            .map(m => (
+                              <div
+                                key={m.id}
+                                className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <FileText className="w-4 h-4 text-[#FF9933] shrink-0" />
+                                  <div className="min-w-0">
+                                    <p className="font-bold truncate">{t(m.titleBn || m.title, m.title)}</p>
+                                    <p className="text-[10px] text-neutral-500">
+                                      {m.subject} · {m.fileSize}
+                                    </p>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => api.downloadMaterial(m.id).catch(() => {})}
+                                  className="min-h-[36px] min-w-[36px] rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 flex items-center justify-center shrink-0"
+                                  title="Download"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+
+                      {/* Direct Ask Doubt Card */}
+                      <button
+                        type="button"
+                        onClick={() => jumpToLearning('doubts')}
+                        className="w-full bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 p-3 rounded-2xl text-left flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <p className="text-xs font-extrabold text-neutral-900 dark:text-white flex items-center gap-1.5">
+                            <MessageSquare className="w-3.5 h-3.5 text-[#FF9933]" />
+                            <span>{t('পদার্থবিজ্ঞানে ডাউট আছে?', 'Have a Physics Doubt?')}</span>
+                          </p>
+                          <p className="text-[10px] text-neutral-600 dark:text-neutral-400 mt-0.5">
+                            {t('সরাসরি শিক্ষকদের প্রশ্ন করুন ও সমাধান পান।', 'Ask faculty directly — synced with Teacher Panel.')}
+                          </p>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#FF9933] shrink-0" />
+                      </button>
+
+                      {isSectionEnabled('sec-social') && (
+                        <MobileSocialConnect mode="compact" channels={settings?.socialChannels} />
+                      )}
                     </div>
-                  ))}
+                  )}
+
+                  {/* TAB 2: MY LEARNING HUB */}
+                  {mobileTab === 'learning' && (
+                    <MobileLearningTab
+                      initialSubTab={learningSubTab}
+                      subTabTrigger={learningTrigger}
+                      programs={programs}
+                      courses={courses}
+                      batches={batches}
+                      liveClasses={liveClasses}
+                      recordedClasses={recordedClasses}
+                      studyMaterials={studyMaterials}
+                      assignments={assignments}
+                      exams={exams}
+                      progress={progress}
+                      attendanceSummary={attendanceSummary}
+                      attendanceRecords={attendanceRecords}
+                      submissions={submissions}
+                      examAttempts={examAttempts}
+                      doubts={doubts}
+                      onRefreshStudentState={refreshStudentState}
+                      onRefreshData={onRefreshData}
+                      onOpenCourse={(courseId, lessonId) => setActiveCourseView({ courseId, lessonId })}
+                      onOpenExam={onOpenExam}
+                      onOpenVideo={onOpenVideo}
+                      onSelectCourseToEnroll={onSelectCourse}
+                    />
+                  )}
+
+                  {/* TAB 3: DYNAMIC PROGRAMS & CATALOG */}
+                  {mobileTab === 'programs' && (
+                    <div className="space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-extrabold flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-[#FF9933]" />
+                          <span>{t('সকল প্রোগ্রাম ও কোর্স', 'Programs & Courses')}</span>
+                        </h4>
+                        <span className="text-[10px] font-bold text-neutral-500 tabular-nums">
+                          {activePrograms.length} {t('প্রোগ্রাম', 'Programs')}
+                        </span>
+                      </div>
+
+                      <div className="flex gap-2 overflow-x-auto pb-1.5 scrollbar-none -mx-1 px-1">
+                        {activePrograms.map(p => {
+                          const isSelected = selectedProgramId === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setSelectedProgramId(isSelected ? 'all' : p.id)}
+                              className={`min-w-[155px] max-w-[155px] p-2.5 rounded-2xl border text-left shrink-0 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black border-[#111111] dark:border-[#FF9933]'
+                                  : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'
+                              }`}
+                            >
+                              <span className={`text-[9px] font-black uppercase ${isSelected ? 'text-[#FF9933] dark:text-black' : 'text-[#FF9933]'}`}>
+                                {p.badge || p.code}
+                              </span>
+                              <h5 className="text-xs font-black truncate mt-0.5">{p.name}</h5>
+                              <p className={`text-[10px] truncate ${isSelected ? 'text-neutral-300 dark:text-neutral-800' : 'text-neutral-500'}`}>
+                                {p.subject || p.nameBn}
+                              </p>
+                              <div className="mt-2 flex items-center justify-between text-[10px] font-mono tabular-nums">
+                                <span className="font-bold">₹{p.basePrice}</span>
+                                <span>{p.duration}</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {selectedProgramObj && (
+                        <div className="p-2.5 rounded-xl bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 text-[10px] space-y-0.5">
+                          <span className="font-bold text-[#FF9933] uppercase">
+                            {selectedProgramObj.name}
+                          </span>
+                          <p className="font-mono text-neutral-700 dark:text-neutral-300 truncate">
+                            {selectedProgramObj.flowPath}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={programCourseSearch}
+                          onChange={e => setProgramCourseSearch(e.target.value)}
+                          placeholder={t('কোর্স খুঁজুন...', 'Filter courses by title or subject...')}
+                          className="w-full min-h-[40px] pl-8 pr-3 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        {appCourses.map(c => {
+                          const isUserEnrolled =
+                            Boolean(c.isFree || c.price === 0) ||
+                            Boolean(user.enrolledCourseIds?.includes(c.id)) ||
+                            Boolean(c.programId && user.enrolledProgramIds?.includes(c.programId));
+                          const isClosed = c.enrollmentOpen === false;
+                          const lessonCount =
+                            c.totalLessons || (c.syllabus || []).reduce((acc, ch) => acc + (ch.lessons?.length || 0), 0);
+
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => setActiveCourseView({ courseId: c.id })}
+                              className="bg-white dark:bg-neutral-900 p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 cursor-pointer hover:border-[#FF9933]"
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <span className="text-[10px] font-bold text-[#FF9933] uppercase truncate block">
+                                  {c.subject || 'Physics'} · {c.facultyName || 'Faculty'}
+                                </span>
+                                <p className="text-xs font-extrabold truncate">{t(c.titleBn || c.title, c.title)}</p>
+                                <p className="text-[10px] text-neutral-500 font-mono tabular-nums">
+                                  {c.isFree || c.price === 0 ? 'FREE' : `₹${c.price}`} · {(c.syllabus || []).length} Ch · {lessonCount} L
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isClosed && !isUserEnrolled}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  if (isUserEnrolled) setActiveCourseView({ courseId: c.id });
+                                  else if (!isClosed) onSelectCourse(c);
+                                }}
+                                className={`min-h-[42px] px-3 rounded-xl text-[11px] font-black shrink-0 ${
+                                  isUserEnrolled
+                                    ? 'bg-[#111111] dark:bg-neutral-800 text-[#FF9933]'
+                                    : isClosed
+                                    ? 'bg-neutral-200 text-neutral-500'
+                                    : 'bg-[#FF9933] text-black'
+                                }`}
+                              >
+                                {isUserEnrolled ? t('খুলুন', 'Open') : isClosed ? t('বন্ধ', 'Closed') : t('এনরোল', 'Enroll')}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 4: QUESTION BANK PRACTICE */}
+                  {mobileTab === 'practice' && (
+                    <MobilePracticeTab
+                      programs={programs}
+                      classes={classes}
+                      focusedQuestionId={focusedQuestionId}
+                    />
+                  )}
+
+                  {/* TAB 5: PHYSICS TOOLKIT */}
+                  {mobileTab === 'toolkit' && <PhysicsTools compact />}
+
+                  {/* PROFILE & SUPPORT VIEW */}
+                  {mobileTab === 'profile' && (
+                    <MobileProfileSupportTab
+                      settings={settings}
+                      boards={boards}
+                      classes={classes}
+                      mediums={mediums}
+                      courses={courses}
+                    />
+                  )}
                 </div>
+              )}
+
+              {/* 5-Tab Bottom Navigation Bar */}
+              <div className="bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-1 py-1 grid grid-cols-5 text-neutral-500 dark:text-neutral-400 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseView(null);
+                    setMobileTab('home');
+                  }}
+                  className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                    mobileTab === 'home' ? 'text-[#FF9933]' : ''
+                  }`}
+                >
+                  <Home className="w-4 h-4" />
+                  <span>{t('হোম', 'Home')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseView(null);
+                    setMobileTab('learning');
+                  }}
+                  className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                    mobileTab === 'learning' ? 'text-[#FF9933]' : ''
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span>{t('পড়াশোনা', 'Learn')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseView(null);
+                    setMobileTab('programs');
+                  }}
+                  className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                    mobileTab === 'programs' ? 'text-[#FF9933]' : ''
+                  }`}
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>{t('প্রোগ্রাম', 'Programs')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseView(null);
+                    setMobileTab('practice');
+                  }}
+                  className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                    mobileTab === 'practice' ? 'text-[#FF9933]' : ''
+                  }`}
+                >
+                  <Award className="w-4 h-4" />
+                  <span>{t('প্র্যাকটিস', 'Practice')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseView(null);
+                    setMobileTab('toolkit');
+                  }}
+                  className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                    mobileTab === 'toolkit' ? 'text-[#FF9933]' : ''
+                  }`}
+                >
+                  <Wrench className="w-4 h-4" />
+                  <span>{t('টুলকিট', 'Toolkit')}</span>
+                </button>
               </div>
-            )}
-
-            {/* 6. MORE TAB */}
-            {mobileTab === 'more' && (
-              <div className="space-y-4">
-                <div className="bg-white rounded-2xl p-4 border border-neutral-200 text-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <p className="font-bold text-neutral-900">PHYSICS FORWARD হেল্পলাইন</p>
-                    <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-bold">
-                      অফিসিয়াল সাপোর্ট
-                    </span>
-                  </div>
-                  <p className="text-neutral-500 text-[11px]">কাঁথি, পূর্ব মেদিনীপুর, পশ্চিমবঙ্গ, ভারত</p>
-                  <a href="tel:8972263462" className="block p-2 rounded-xl bg-orange-50 text-[#FF9933] font-bold text-center">
-                    📞 8972263462
-                  </a>
-                  <a href="mailto:suman.acharya.980967@outlook.com" className="block p-2 rounded-xl bg-neutral-50 text-neutral-700 font-semibold text-center text-[11px]">
-                    ✉️ suman.acharya.980967@outlook.com
-                  </a>
-                  <div className="p-2 bg-neutral-100 rounded-xl text-[11px] text-neutral-600">
-                    <p><strong>Central Node:</strong> Connected</p>
-                    <p><strong>Mutual Sync:</strong> Active</p>
-                  </div>
-                </div>
-
-                {/* Full Connect With Us Official Channels */}
-                <MobileSocialConnect mode="full" />
-              </div>
-            )}
-          </div>
-
-          {/* Bottom App Navigation Bar */}
-          <div className="bg-white border-t border-neutral-200 px-2 py-1.5 flex items-center justify-around text-neutral-500 shrink-0">
-            <button
-              onClick={() => setMobileTab('home')}
-              className={`flex flex-col items-center gap-0.5 text-[9px] font-bold ${mobileTab === 'home' ? 'text-[#FF9933]' : ''}`}
-            >
-              <Home className="w-4 h-4" />
-              <span>হোম</span>
-            </button>
-            <button
-              onClick={() => setMobileTab('batches')}
-              className={`flex flex-col items-center gap-0.5 text-[9px] font-bold ${mobileTab === 'batches' ? 'text-[#FF9933]' : ''}`}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>ব্যাচ</span>
-            </button>
-            <button
-              onClick={() => setMobileTab('live')}
-              className={`flex flex-col items-center gap-0.5 text-[9px] font-bold ${mobileTab === 'live' ? 'text-[#FF9933]' : ''}`}
-            >
-              <Video className="w-4 h-4" />
-              <span>লাইভ</span>
-            </button>
-            <button
-              onClick={() => setMobileTab('exams')}
-              className={`flex flex-col items-center gap-0.5 text-[9px] font-bold ${mobileTab === 'exams' ? 'text-[#FF9933]' : ''}`}
-            >
-              <Award className="w-4 h-4" />
-              <span>পরীক্ষা</span>
-            </button>
-            <button
-              onClick={() => setMobileTab('doubts')}
-              className={`flex flex-col items-center gap-0.5 text-[9px] font-bold ${mobileTab === 'doubts' ? 'text-[#FF9933]' : ''}`}
-            >
-              <MessageSquare className="w-4 h-4" />
-              <span>ডাউট</span>
-            </button>
-            <button
-              onClick={() => setMobileTab('more')}
-              className={`flex flex-col items-center gap-0.5 text-[9px] font-bold ${mobileTab === 'more' ? 'text-[#FF9933]' : ''}`}
-            >
-              <Menu className="w-4 h-4" />
-              <span>মেনু</span>
-            </button>
-          </div>
+            </>
+          )}
         </div>
       </div>
     </div>

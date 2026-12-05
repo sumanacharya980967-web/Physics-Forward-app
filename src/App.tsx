@@ -6,9 +6,12 @@ import { Header } from './components/common/Header';
 import { Footer } from './components/common/Footer';
 import { SeoManager } from './components/common/SeoManager';
 import { SiteSearchModal } from './components/common/SiteSearchModal';
+import { FirstLaunchLanguageModal } from './components/common/FirstLaunchLanguageModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { WebsiteHome } from './components/website/WebsiteHome';
 import { ProgramDetailView } from './components/website/ProgramDetailView';
+import { PublicCmsPageView } from './components/website/PublicCmsPageView';
+import { NotFoundView } from './components/website/NotFoundView';
 import { StudentDashboard } from './components/student/StudentDashboard';
 import { AdminPanel } from './components/admin/AdminPanel';
 import { TeacherPanel } from './components/teacher/TeacherPanel';
@@ -18,7 +21,7 @@ import { VideoPlayerModal } from './components/student/VideoPlayerModal';
 import { CourseExperienceView } from './components/student/CourseExperienceView';
 import { EnrollmentModal } from './components/checkout/EnrollmentModal';
 import { MobileAppView } from './components/mobile/MobileAppView';
-import { api } from './services/api';
+import { api, getAuthToken } from './services/api';
 import {
   Program,
   PublicFacultyCard,
@@ -36,7 +39,10 @@ import {
   Board,
   ClassLevel,
   Medium,
-  AppSettings
+  AppSettings,
+  ToolkitItemType,
+  CmsPage,
+  CmsPublicBundle
 } from './types';
 import {
   INITIAL_PROGRAMS,
@@ -71,7 +77,7 @@ import {
 } from 'lucide-react';
 
 const MainAppContent: React.FC = () => {
-  const { user, isAuthenticated, isAdminRole, switchRole } = useAuth();
+  const { user, isAuthenticated, authReady, isAdminRole, switchRole, refreshUser } = useAuth();
   const userIsAdmin = isAdminRole();
   const { t } = useLanguage();
   const { syncFromSettings } = useTheme();
@@ -85,15 +91,32 @@ const MainAppContent: React.FC = () => {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [selectedCourseForEnroll, setSelectedCourseForEnroll] = useState<Course | null>(null);
+  const [selectedBatchIdForEnroll, setSelectedBatchIdForEnroll] = useState<string | undefined>(undefined);
   const [activeCourseExperience, setActiveCourseExperience] = useState<{ courseId: string; lessonId?: string } | null>(null);
   const [activeProgramPage, setActiveProgramPage] = useState<Program | null>(null);
+  const [activeCmsPage, setActiveCmsPage] = useState<(CmsPage & { isPreview?: boolean }) | null>(null);
+  const [isNotFound, setIsNotFound] = useState(false);
+  const [currentPath, setCurrentPath] = useState<string>(() => window.location.pathname || '/');
+  const [cmsPublic, setCmsPublic] = useState<CmsPublicBundle | null>(null);
   const [dashboardSection, setDashboardSection] = useState<string>('overview');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeExam, setActiveExam] = useState<Exam | null>(null);
   const [activeVideo, setActiveVideo] = useState<RecordedClass | null>(null);
+  const [activePlaylist, setActivePlaylist] = useState<RecordedClass[] | undefined>(undefined);
   const [videoPlatform, setVideoPlatform] = useState<'web' | 'mobile'>('web');
   const [lastSyncTime, setLastSyncTime] = useState<string>(new Date().toLocaleTimeString());
+  const [focusedToolkitItem, setFocusedToolkitItem] = useState<{
+    itemType: ToolkitItemType | 'calculator';
+    itemId: string;
+  } | null>(null);
+  const [activeToolkitSeo, setActiveToolkitSeo] = useState<{
+    title: string;
+    description: string;
+    itemType: string;
+    itemId: string;
+  } | null>(null);
   const urlDeepLinkApplied = useRef(false);
+  const initialDataLoadedRef = useRef(false);
 
   // Platform Central Database State
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
@@ -118,6 +141,7 @@ const MainAppContent: React.FC = () => {
   const loadData = async () => {
     try {
       const includeDrafts = Boolean(userIsAdmin || user?.role === 'teacher');
+      const hasAuthToken = Boolean(authReady && isAuthenticated && getAuthToken());
       const [
         settingsData,
         boardsData,
@@ -135,7 +159,8 @@ const MainAppContent: React.FC = () => {
         announcementsData,
         enquiriesData,
         couponsData,
-        facultyData
+        facultyData,
+        cmsPublicData
       ] = await Promise.all([
         api.getSettings().catch(() => INITIAL_SETTINGS),
         api.getBoards().catch(() => INITIAL_BOARDS),
@@ -149,16 +174,26 @@ const MainAppContent: React.FC = () => {
         api.getStudyMaterials().catch(() => INITIAL_STUDY_MATERIALS),
         api.getExams().catch(() => INITIAL_EXAMS),
         api.getAssignments().catch(() => INITIAL_ASSIGNMENTS),
-        isAuthenticated ? api.getOrders().catch(() => []) : Promise.resolve([]),
+        hasAuthToken ? api.getOrders().catch(() => []) : Promise.resolve([]),
         api.getNotifications().catch(() => INITIAL_ANNOUNCEMENTS),
-        userIsAdmin ? api.getEnquiries().catch(() => INITIAL_ENQUIRIES) : Promise.resolve([]),
-        userIsAdmin ? api.getCoupons().catch(() => INITIAL_COUPONS) : Promise.resolve([]),
-        api.getFaculty().catch(() => [])
+        hasAuthToken && userIsAdmin ? api.getEnquiries().catch(() => INITIAL_ENQUIRIES) : Promise.resolve([]),
+        hasAuthToken && userIsAdmin ? api.getCoupons().catch(() => INITIAL_COUPONS) : Promise.resolve([]),
+        api.getFaculty().catch(() => []),
+        api.getCmsPublicBundle().catch(() => null)
       ]);
 
       if (settingsData && typeof settingsData === 'object') {
         setSettings(settingsData);
         syncFromSettings(settingsData.themeMode);
+      }
+      if (cmsPublicData && typeof cmsPublicData === 'object') {
+        setCmsPublic(cmsPublicData);
+        if (cmsPublicData.websiteCms) {
+          setSettings(prev => ({
+            ...prev,
+            websiteCms: { ...(prev.websiteCms || {}), ...cmsPublicData.websiteCms }
+          }));
+        }
       }
       if (Array.isArray(boardsData)) setBoards(boardsData);
       if (Array.isArray(classesData)) setClasses(classesData);
@@ -176,6 +211,7 @@ const MainAppContent: React.FC = () => {
       if (Array.isArray(enquiriesData)) setEnquiries(enquiriesData);
       if (Array.isArray(couponsData)) setCoupons(couponsData);
       if (Array.isArray(facultyData)) setFaculty(facultyData);
+      initialDataLoadedRef.current = true;
       setLastSyncTime(new Date().toLocaleTimeString());
     } catch (e) {
       console.warn('Fallback to initial mock data', e);
@@ -205,28 +241,291 @@ const MainAppContent: React.FC = () => {
       clearInterval(interval);
       eventSource?.close();
     };
-  }, [userIsAdmin, isAuthenticated, user?.id]);
+  }, [authReady, userIsAdmin, isAuthenticated, user?.id]);
 
-  // Support bookmarkable sitemap URLs (?program=... or ?course=...) once loaded
-  useEffect(() => {
-    if (urlDeepLinkApplied.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const programId = params.get('program');
-    const courseId = params.get('course');
-    if (programId && programs.length > 0) {
-      const matched = programs.find(p => p.id === programId || p.code === programId);
-      if (matched) {
-        setActiveProgramPage(matched);
-        urlDeepLinkApplied.current = true;
+  const resolveRoute = async (
+    rawPathname: string,
+    rawSearch: string,
+    loadedPrograms: Program[],
+    loadedCourses: Course[],
+    bundle: CmsPublicBundle | null
+  ) => {
+    const cleanPath = rawPathname.length > 1 && rawPathname.endsWith('/') ? rawPathname.slice(0, -1) : rawPathname || '/';
+    const params = new URLSearchParams(rawSearch || '');
+    const previewToken = params.get('previewToken') || undefined;
+
+    // Client-side redirect enforcement if matching bundle rule or server redirect API
+    const bundleRedir = (bundle?.redirects || []).find(r => r.fromPath === cleanPath);
+    if (bundleRedir && !previewToken) {
+      if (/^https?:\/\//i.test(bundleRedir.toPath)) {
+        window.location.assign(bundleRedir.toPath);
+        return;
       }
-    } else if (courseId && courses.length > 0) {
-      const matched = courses.find(c => c.id === courseId);
+      window.history.replaceState({}, '', bundleRedir.toPath);
+      await resolveRoute(bundleRedir.toPath, '', loadedPrograms, loadedCourses, bundle);
+      return;
+    }
+
+    setCurrentPath(cleanPath);
+
+    // Portal routes
+    if (cleanPath === '/admin') {
+      if (!userIsAdmin) await switchRole('super_admin');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(false);
+      setActiveView('admin_panel');
+      return;
+    }
+    if (cleanPath === '/teacher') {
+      if (user?.role === 'student') await switchRole('teacher');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(false);
+      setActiveView('teacher_panel');
+      return;
+    }
+    if (cleanPath === '/dashboard') {
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(false);
+      setActiveView('student_dashboard');
+      return;
+    }
+    if (cleanPath === '/student-app') {
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(false);
+      setActiveView('mobile_app');
+      return;
+    }
+
+    const viewParam = params.get('view');
+    const toolkitType = params.get('toolkitType');
+    const toolkitId = params.get('toolkitId');
+    if (cleanPath === '/physics-tools' || viewParam === 'physics-tools' || (toolkitType && toolkitId)) {
+      if (toolkitType && toolkitId) {
+        setFocusedToolkitItem({
+          itemType: toolkitType as ToolkitItemType | 'calculator',
+          itemId: toolkitId
+        });
+      }
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(false);
+      setActiveView('physics_tools');
+      return;
+    }
+
+    // Legacy query params (?program=..., ?course=...)
+    const legacyProg = params.get('program');
+    if (legacyProg && loadedPrograms.length > 0) {
+      const matched = loadedPrograms.find(p => p.id === legacyProg || p.code === legacyProg || p.slug === legacyProg);
       if (matched) {
-        setActiveCourseExperience({ courseId: matched.id });
-        urlDeepLinkApplied.current = true;
+        setActiveView('website');
+        setActiveCourseExperience(null);
+        setActiveCmsPage(null);
+        setIsNotFound(false);
+        setActiveProgramPage(matched);
+        return;
       }
     }
-  }, [programs, courses]);
+    const legacyCourse = params.get('course');
+    if (legacyCourse && loadedCourses.length > 0) {
+      const matched = loadedCourses.find(c => c.id === legacyCourse || c.slug === legacyCourse);
+      if (matched) {
+        setActiveView('website');
+        setActiveProgramPage(null);
+        setActiveCmsPage(null);
+        setIsNotFound(false);
+        setActiveCourseExperience({ courseId: matched.id });
+        return;
+      }
+    }
+
+    if (cleanPath === '/404') {
+      setActiveView('website');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(true);
+      return;
+    }
+
+    if (cleanPath === '/') {
+      setActiveView('website');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(false);
+      return;
+    }
+
+    // /programs/:slug
+    if (cleanPath.startsWith('/programs/')) {
+      const slug = decodeURIComponent(cleanPath.slice('/programs/'.length));
+      const matched = loadedPrograms.find(
+        p => (p.slug && p.slug.toLowerCase() === slug.toLowerCase()) || p.code.toLowerCase() === slug.toLowerCase() || p.id === slug
+      );
+      if (matched) {
+        setActiveView('website');
+        setActiveCourseExperience(null);
+        setActiveCmsPage(null);
+        setIsNotFound(false);
+        setActiveProgramPage(matched);
+      } else if (initialDataLoadedRef.current) {
+        try {
+          const redir = await api.resolveCmsRedirect(cleanPath);
+          if (redir.matched && redir.toPath) {
+            window.history.replaceState({}, '', redir.toPath);
+            await resolveRoute(redir.toPath, '', loadedPrograms, loadedCourses, bundle);
+            return;
+          }
+        } catch {
+          // ignore
+        }
+        setActiveView('website');
+        setActiveProgramPage(null);
+        setActiveCourseExperience(null);
+        setActiveCmsPage(null);
+        setIsNotFound(true);
+      }
+      return;
+    }
+
+    // /courses/:slug
+    if (cleanPath.startsWith('/courses/')) {
+      const slug = decodeURIComponent(cleanPath.slice('/courses/'.length));
+      const matched = loadedCourses.find(
+        c => (c.slug && c.slug.toLowerCase() === slug.toLowerCase()) || c.id === slug
+      );
+      if (matched) {
+        setActiveView('website');
+        setActiveProgramPage(null);
+        setActiveCmsPage(null);
+        setIsNotFound(false);
+        setActiveCourseExperience({ courseId: matched.id });
+      } else if (initialDataLoadedRef.current) {
+        try {
+          const redir = await api.resolveCmsRedirect(cleanPath);
+          if (redir.matched && redir.toPath) {
+            window.history.replaceState({}, '', redir.toPath);
+            await resolveRoute(redir.toPath, '', loadedPrograms, loadedCourses, bundle);
+            return;
+          }
+        } catch {
+          // ignore
+        }
+        setActiveView('website');
+        setActiveProgramPage(null);
+        setActiveCourseExperience(null);
+        setActiveCmsPage(null);
+        setIsNotFound(true);
+      }
+      return;
+    }
+
+    // CMS pages: /p/:slug or top-level CMS page slug (/about, /programs, /courses, /faculty, /batches, /faq, /contact)
+    const cmsSlug = cleanPath.startsWith('/p/')
+      ? decodeURIComponent(cleanPath.slice(3))
+      : cleanPath.slice(1);
+
+    const localMatch = !previewToken
+      ? (bundle?.pages || []).find(p => p.slug === cmsSlug || p.routePath === cleanPath)
+      : undefined;
+
+    if (localMatch) {
+      setActiveView('website');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setIsNotFound(false);
+      setActiveCmsPage(localMatch);
+      return;
+    }
+
+    try {
+      const fetchedPage = await api.getCmsPageBySlug(cmsSlug, previewToken);
+      setActiveView('website');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setIsNotFound(false);
+      setActiveCmsPage(fetchedPage);
+    } catch {
+      try {
+        const redir = await api.resolveCmsRedirect(cleanPath);
+        if (redir.matched && redir.toPath) {
+          window.history.replaceState({}, '', redir.toPath);
+          await resolveRoute(redir.toPath, '', loadedPrograms, loadedCourses, bundle);
+          return;
+        }
+      } catch {
+        // ignore
+      }
+      setActiveView('website');
+      setActiveProgramPage(null);
+      setActiveCourseExperience(null);
+      setActiveCmsPage(null);
+      setIsNotFound(true);
+    }
+  };
+
+  const navigateTo = (target: string) => {
+    const trimmed = (target || '/').trim();
+    if (/^https?:\/\//i.test(trimmed)) {
+      window.location.assign(trimmed);
+      return;
+    }
+    if (trimmed.startsWith('#')) {
+      const hashId = trimmed.slice(1);
+      if (activeView !== 'website' || activeProgramPage || activeCourseExperience || activeCmsPage || isNotFound) {
+        window.history.pushState({}, '', '/');
+        setCurrentPath('/');
+        setActiveView('website');
+        setActiveProgramPage(null);
+        setActiveCourseExperience(null);
+        setActiveCmsPage(null);
+        setIsNotFound(false);
+        setTimeout(() => document.getElementById(hashId)?.scrollIntoView({ behavior: 'smooth' }), 80);
+      } else {
+        document.getElementById(hashId)?.scrollIntoView({ behavior: 'smooth' });
+      }
+      return;
+    }
+    const [pathPart, hashPart] = trimmed.split('#');
+    const [pathnameOnly, searchOnly] = (pathPart || '/').split('?');
+    const fullUrl = searchOnly ? `${pathnameOnly}?${searchOnly}` : pathnameOnly;
+    if (window.location.pathname + window.location.search !== fullUrl) {
+      window.history.pushState({}, '', fullUrl);
+    }
+    resolveRoute(pathnameOnly || '/', searchOnly ? `?${searchOnly}` : '', programs, courses, cmsPublic).then(() => {
+      if (hashPart) {
+        setTimeout(() => document.getElementById(hashPart)?.scrollIntoView({ behavior: 'smooth' }), 80);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  };
+
+  // Initial route sync once programs/courses/cmsPublic arrive + popstate listener
+  useEffect(() => {
+    if (urlDeepLinkApplied.current) return;
+    if (!initialDataLoadedRef.current && window.location.pathname !== '/') return;
+    urlDeepLinkApplied.current = true;
+    resolveRoute(window.location.pathname, window.location.search, programs, courses, cmsPublic);
+  }, [programs, courses, cmsPublic]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      resolveRoute(window.location.pathname, window.location.search, programs, courses, cmsPublic);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [programs, courses, cmsPublic]);
 
   const handleOpenAuth = (mode: 'login' | 'register' = 'login') => {
     setAuthModalMode(mode);
@@ -234,12 +533,11 @@ const MainAppContent: React.FC = () => {
   };
 
   const handleEnrollSuccess = (order: PaymentOrder) => {
-    setOrders(prev => [order, ...prev]);
-    setSelectedCourseForEnroll(null);
-    if (activeView !== 'mobile_app') {
-      setActiveView('student_dashboard');
-    } else {
-      loadData();
+    setOrders(prev => [order, ...prev.filter(o => o.id !== order.id)]);
+    refreshUser().catch(() => {});
+    loadData();
+    if (activeView !== 'mobile_app' && order.status === 'completed') {
+      setDashboardSection('learning');
     }
   };
 
@@ -288,11 +586,12 @@ const MainAppContent: React.FC = () => {
             }
           }}
           onOpenExam={e => setActiveExam(e)}
-          onOpenVideo={v => {
+          onOpenVideo={(v, playlist) => {
             setVideoPlatform('mobile');
+            setActivePlaylist(playlist || recordedClasses);
             setActiveVideo(v);
           }}
-          onExitMobile={() => setActiveView('website')}
+          onExitMobile={() => navigateTo('/')}
         />
         <AuthModal
           isOpen={isAuthModalOpen}
@@ -305,7 +604,13 @@ const MainAppContent: React.FC = () => {
         {selectedCourseForEnroll && (
           <EnrollmentModal
             course={selectedCourseForEnroll}
-            onClose={() => setSelectedCourseForEnroll(null)}
+            batches={batches}
+            initialBatchId={selectedBatchIdForEnroll}
+            platform="mobile"
+            onClose={() => {
+              setSelectedCourseForEnroll(null);
+              setSelectedBatchIdForEnroll(undefined);
+            }}
             onSuccess={handleEnrollSuccess}
           />
         )}
@@ -313,9 +618,15 @@ const MainAppContent: React.FC = () => {
           <VideoPlayerModal
             recordedClass={activeVideo}
             platform={videoPlatform}
-            onClose={() => setActiveVideo(null)}
+            playlist={activePlaylist}
+            onSelectRecording={rec => setActiveVideo(rec)}
+            onClose={() => {
+              setActiveVideo(null);
+              loadData();
+            }}
           />
         )}
+        <FirstLaunchLanguageModal />
       </>
     );
   }
@@ -324,6 +635,32 @@ const MainAppContent: React.FC = () => {
     ? courses.find(c => c.id === activeCourseExperience.courseId) || null
     : null;
 
+  const switchPortalView = async (v: typeof activeView) => {
+    if (v === 'admin_panel' && !userIsAdmin) {
+      await switchRole('super_admin');
+    } else if (v === 'teacher_panel' && user?.role === 'student') {
+      await switchRole('teacher');
+    }
+    const routeMap: Record<typeof activeView, string> = {
+      website: '/',
+      student_dashboard: '/dashboard',
+      mobile_app: '/student-app',
+      teacher_panel: '/teacher',
+      admin_panel: '/admin',
+      physics_tools: '/physics-tools'
+    };
+    const nextPath = routeMap[v] || '/';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setCurrentPath(nextPath);
+    setActiveProgramPage(null);
+    setActiveCourseExperience(null);
+    setActiveCmsPage(null);
+    setIsNotFound(false);
+    setActiveView(v);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FBFBFB] dark:bg-[#0b0b0c] text-[#111111] dark:text-zinc-100 font-sans selection:bg-[#FF9933]/30 overflow-x-hidden transition-colors">
       <SeoManager
@@ -331,28 +668,27 @@ const MainAppContent: React.FC = () => {
         settings={settings}
         activeProgram={activeProgramPage}
         activeCourse={activeSeoCourse}
+        activeCmsPage={activeCmsPage}
+        activeToolkitSeo={activeView === 'physics_tools' ? activeToolkitSeo : null}
+        isNotFound={isNotFound}
+        currentPath={currentPath}
       />
 
       {/* Main Navigation Header */}
       <Header
         activeView={activeView}
-        onViewChange={v => {
-          if (v === 'admin_panel' && !userIsAdmin) {
-            switchRole('super_admin');
-          } else if (v === 'teacher_panel' && user?.role === 'student') {
-            switchRole('teacher');
-          }
-          setActiveView(v);
-        }}
+        onViewChange={switchPortalView}
+        onNavigatePath={navigateTo}
+        currentPath={currentPath}
         onOpenAuthModal={() => handleOpenAuth('login')}
         onOpenSearch={() => setIsSearchOpen(true)}
         onMarkNotificationRead={async id => {
-          await api.markNotificationsRead({ notificationId: id }).catch(() => {});
+          await api.markNotificationsRead({ notificationId: id, portal: 'web' }).catch(() => {});
           loadData();
         }}
         onOpenDashboardSection={sec => {
           setDashboardSection(sec);
-          setActiveView('student_dashboard');
+          switchPortalView('student_dashboard');
         }}
         settings={settings}
         notifications={announcements}
@@ -374,7 +710,7 @@ const MainAppContent: React.FC = () => {
           {/* Quick 4-Portal Interactive Switcher Nodes */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
             <button
-              onClick={() => setActiveView('website')}
+              onClick={() => switchPortalView('website')}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all ${
                 activeView === 'website'
                   ? 'bg-[#FF9933] text-black shadow-xs font-black'
@@ -388,7 +724,7 @@ const MainAppContent: React.FC = () => {
             <span className="text-neutral-600">↕</span>
 
             <button
-              onClick={() => setActiveView('mobile_app')}
+              onClick={() => switchPortalView('mobile_app')}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all ${
                 activeView === 'mobile_app'
                   ? 'bg-[#FF9933] text-black shadow-xs font-black'
@@ -402,10 +738,7 @@ const MainAppContent: React.FC = () => {
             <span className="text-neutral-600">↕</span>
 
             <button
-              onClick={() => {
-                if (user?.role === 'student') switchRole('teacher');
-                setActiveView('teacher_panel');
-              }}
+              onClick={() => switchPortalView('teacher_panel')}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all ${
                 activeView === 'teacher_panel'
                   ? 'bg-blue-500 text-white shadow-xs font-black'
@@ -419,10 +752,7 @@ const MainAppContent: React.FC = () => {
             <span className="text-neutral-600">↕</span>
 
             <button
-              onClick={() => {
-                if (user?.role === 'student') switchRole('super_admin');
-                setActiveView('admin_panel');
-              }}
+              onClick={() => switchPortalView('admin_panel')}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all ${
                 activeView === 'admin_panel'
                   ? 'bg-amber-500 text-black shadow-xs font-black'
@@ -449,12 +779,18 @@ const MainAppContent: React.FC = () => {
       {/* Main Page Body with Mobile Bottom Bar Clearance */}
       <main className="flex-1 max-w-7xl mx-auto w-full px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-20 md:pb-8 overflow-x-hidden">
         {activeView === 'website' && (
-          activeCourseExperience ? (
+          isNotFound ? (
+            <NotFoundView
+              requestedPath={currentPath}
+              onNavigatePath={navigateTo}
+              onOpenSearch={() => setIsSearchOpen(true)}
+            />
+          ) : activeCourseExperience ? (
             <CourseExperienceView
               courseId={activeCourseExperience.courseId}
               initialLessonId={activeCourseExperience.lessonId}
               platform="web"
-              onBack={() => setActiveCourseExperience(null)}
+              onBack={() => navigateTo('/')}
               onStartExam={ex => setActiveExam(ex)}
               onEnrollCourse={c => {
                 if (!isAuthenticated) {
@@ -479,8 +815,9 @@ const MainAppContent: React.FC = () => {
                 aBn: f.answerBn || f.answer,
                 aEn: f.answer
               }))}
-              onBack={() => setActiveProgramPage(null)}
-              onSelectProgram={p => setActiveProgramPage(p)}
+              onBack={() => navigateTo('/')}
+              onNavigatePrograms={() => navigateTo('/programs')}
+              onSelectProgram={p => navigateTo(`/programs/${p.slug || p.code.toLowerCase()}`)}
               onSelectCourse={c => {
                 if (!isAuthenticated) {
                   handleOpenAuth('register');
@@ -488,9 +825,28 @@ const MainAppContent: React.FC = () => {
                   setSelectedCourseForEnroll(c);
                 }
               }}
-              onExploreCourse={c => {
-                setActiveProgramPage(null);
-                setActiveCourseExperience({ courseId: c.id });
+              onExploreCourse={c => navigateTo(`/courses/${c.slug || c.id}`)}
+            />
+          ) : activeCmsPage ? (
+            <PublicCmsPageView
+              page={activeCmsPage}
+              programs={programs}
+              courses={courses}
+              faculty={faculty}
+              announcements={announcements}
+              settings={settings}
+              onBackHome={() => navigateTo('/')}
+              onExitPreview={() => navigateTo('/admin')}
+              onNavigatePath={navigateTo}
+              onExploreProgram={p => navigateTo(`/programs/${p.slug || p.code.toLowerCase()}`)}
+              onExploreCourse={c => navigateTo(`/courses/${c.slug || c.id}`)}
+              onSelectCourse={c => {
+                if (!isAuthenticated) {
+                  handleOpenAuth('register');
+                } else {
+                  setSelectedBatchIdForEnroll(undefined);
+                  setSelectedCourseForEnroll(c);
+                }
               }}
             />
           ) : (
@@ -508,15 +864,25 @@ const MainAppContent: React.FC = () => {
                 if (!isAuthenticated) {
                   handleOpenAuth('register');
                 } else {
+                  setSelectedBatchIdForEnroll(undefined);
                   setSelectedCourseForEnroll(c);
                 }
               }}
-              onExploreCourse={c => setActiveCourseExperience({ courseId: c.id })}
-              onExploreProgram={p => setActiveProgramPage(p)}
+              onSelectBatch={(c, batchId) => {
+                if (!isAuthenticated) {
+                  handleOpenAuth('register');
+                } else {
+                  setSelectedBatchIdForEnroll(batchId);
+                  setSelectedCourseForEnroll(c);
+                }
+              }}
+              onExploreCourse={c => navigateTo(`/courses/${c.slug || c.id}`)}
+              onExploreProgram={p => navigateTo(`/programs/${p.slug || p.code.toLowerCase()}`)}
               onOpenSearch={() => setIsSearchOpen(true)}
               onOpenAuth={() => handleOpenAuth('login')}
-              onOpenMobileApp={() => setActiveView('mobile_app')}
-              onOpenTools={() => setActiveView('physics_tools')}
+              onOpenMobileApp={() => switchPortalView('mobile_app')}
+              onOpenTools={() => switchPortalView('physics_tools')}
+              onNavigatePath={navigateTo}
             />
           )
         )}
@@ -580,15 +946,16 @@ const MainAppContent: React.FC = () => {
             classes={classes}
             settings={settings}
             onRefreshData={loadData}
+            onPreviewPage={(slug, token) => navigateTo(`/p/${encodeURIComponent(slug)}?previewToken=${encodeURIComponent(token)}`)}
           />
         )}
 
         {activeView === 'physics_tools' && (
           <div className="space-y-6">
             <div className="bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933] bg-orange-50 dark:bg-orange-950/40 px-2.5 py-0.5 rounded-full">
+              <p className="text-xs font-extrabold uppercase tracking-widest text-[#FF9933]">
                 Interactive Physics Toolkit
-              </span>
+              </p>
               <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
                 {t('পদার্থবিজ্ঞান সূত্র ব্যাঙ্ক, ক্যালকুলেটর ও একক রূপান্তরকারী', 'Physics Formula Bank & Solver Suite')}
               </h2>
@@ -597,13 +964,34 @@ const MainAppContent: React.FC = () => {
               </p>
             </div>
 
-            <PhysicsTools />
+            <PhysicsTools
+              focusedItem={focusedToolkitItem}
+              onSeoItemChange={setActiveToolkitSeo}
+              onOpenCourse={(courseId, lessonId) => {
+                setActiveProgramPage(null);
+                setActiveCourseExperience({ courseId, lessonId });
+                setActiveView('website');
+              }}
+              onPracticeTopic={() => {
+                setDashboardSection('qbank');
+                setActiveView('student_dashboard');
+              }}
+              onOpenExam={examId => {
+                const ex = exams.find(x => x.id === examId);
+                if (ex && isAuthenticated) {
+                  setActiveExam(ex);
+                } else {
+                  setDashboardSection('exams');
+                  setActiveView('student_dashboard');
+                }
+              }}
+            />
           </div>
         )}
       </main>
 
       {/* Main Website Footer */}
-      <Footer settings={settings} boards={boards} programs={programs} />
+      <Footer settings={settings} boards={boards} programs={programs} onNavigatePath={navigateTo} />
 
       {/* Auth Modal (Login / Register) */}
       <AuthModal
@@ -619,7 +1007,13 @@ const MainAppContent: React.FC = () => {
       {selectedCourseForEnroll && (
         <EnrollmentModal
           course={selectedCourseForEnroll}
-          onClose={() => setSelectedCourseForEnroll(null)}
+          batches={batches}
+          initialBatchId={selectedBatchIdForEnroll}
+          platform="web"
+          onClose={() => {
+            setSelectedCourseForEnroll(null);
+            setSelectedBatchIdForEnroll(undefined);
+          }}
           onSuccess={handleEnrollSuccess}
         />
       )}
@@ -629,7 +1023,12 @@ const MainAppContent: React.FC = () => {
         <VideoPlayerModal
           recordedClass={activeVideo}
           platform={videoPlatform}
-          onClose={() => setActiveVideo(null)}
+          playlist={activePlaylist}
+          onSelectRecording={rec => setActiveVideo(rec)}
+          onClose={() => {
+            setActiveVideo(null);
+            loadData();
+          }}
         />
       )}
 
@@ -640,29 +1039,35 @@ const MainAppContent: React.FC = () => {
         onOpenProgram={pid => {
           const p = programs.find(x => x.id === pid);
           if (p) {
-            setActiveCourseExperience(null);
-            setActiveProgramPage(p);
-            setActiveView('website');
+            navigateTo(`/programs/${p.slug || p.code.toLowerCase()}`);
           }
         }}
         onOpenCourse={(cid, lid) => {
-          setActiveProgramPage(null);
-          setActiveCourseExperience({ courseId: cid, lessonId: lid });
-          setActiveView('website');
+          const c = courses.find(x => x.id === cid);
+          if (lid) {
+            setActiveProgramPage(null);
+            setActiveCmsPage(null);
+            setIsNotFound(false);
+            setActiveCourseExperience({ courseId: cid, lessonId: lid });
+            setActiveView('website');
+          } else {
+            navigateTo(`/courses/${c?.slug || cid}`);
+          }
         }}
         onOpenVideo={vid => {
           const rec = recordedClasses.find(r => r.id === vid);
           if (rec) {
             setVideoPlatform('web');
+            setActivePlaylist(recordedClasses);
             setActiveVideo(rec);
           } else {
             setDashboardSection('recorded');
-            setActiveView('student_dashboard');
+            switchPortalView('student_dashboard');
           }
         }}
         onOpenMaterial={() => {
           setDashboardSection('materials');
-          setActiveView('student_dashboard');
+          switchPortalView('student_dashboard');
         }}
         onOpenExam={eid => {
           const ex = exams.find(x => x.id === eid);
@@ -670,18 +1075,30 @@ const MainAppContent: React.FC = () => {
             setActiveExam(ex);
           } else {
             setDashboardSection('exams');
-            setActiveView('student_dashboard');
+            switchPortalView('student_dashboard');
           }
         }}
         onOpenPractice={() => {
           setDashboardSection('qbank');
-          setActiveView('student_dashboard');
+          switchPortalView('student_dashboard');
         }}
         onOpenNotifications={() => {
           setDashboardSection('notifications');
-          setActiveView('student_dashboard');
+          switchPortalView('student_dashboard');
         }}
+        onOpenToolkitItem={(itemType, itemId) => {
+          setFocusedToolkitItem({ itemType: itemType as ToolkitItemType | 'calculator', itemId });
+          switchPortalView('physics_tools');
+        }}
+        onOpenPage={slug => {
+          const matchedPage = (cmsPublic?.pages || []).find(p => p.slug === slug);
+          navigateTo(matchedPage?.routePath || `/p/${slug}`);
+        }}
+        onOpenFaq={() => navigateTo('/faq')}
+        onOpenFaculty={() => navigateTo('/faculty')}
       />
+
+      <FirstLaunchLanguageModal />
     </div>
   );
 };
@@ -689,11 +1106,11 @@ const MainAppContent: React.FC = () => {
 export default function App() {
   return (
     <ThemeProvider>
-      <LanguageProvider>
-        <AuthProvider>
+      <AuthProvider>
+        <LanguageProvider>
           <MainAppContent />
-        </AuthProvider>
-      </LanguageProvider>
+        </LanguageProvider>
+      </AuthProvider>
     </ThemeProvider>
   );
 }

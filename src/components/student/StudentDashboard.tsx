@@ -21,14 +21,23 @@ import {
   StudentProgress,
   AppSettings,
   AppNotification,
-  UserSession
+  UserSession,
+  LiveClassReminder,
+  AcademicCalendarEvent,
+  StudentMyProgressReport,
+  Enrollment,
+  InvoiceRecord,
+  RefundRecord
 } from '../../types';
 import { ExamPortal } from './ExamPortal';
 import { VideoPlayerModal } from './VideoPlayerModal';
+import { LiveClassDetailModal } from './LiveClassDetailModal';
 import { CourseExperienceView } from './CourseExperienceView';
 import { PhysicsTools } from './PhysicsTools';
+import { NotificationPreferencesPanel } from './NotificationPreferencesPanel';
 import { MobilePracticeTab } from '../mobile/MobilePracticeTab';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
+import { COMMON_TIMEZONES, formatDateTimeInTz, getBrowserTimezone } from '../../utils/time';
 import { SocialPlatformIcon } from '../social/OfficialSocialChannels';
 import { OFFICIAL_SOCIAL_CHANNELS } from '../../data/mockData';
 import {
@@ -61,7 +70,15 @@ import {
   Check,
   Calendar,
   TrendingUp,
-  UserCheck
+  UserCheck,
+  Globe,
+  RefreshCw,
+  BellOff,
+  Radio,
+  AlertCircle,
+  Eye,
+  Paperclip,
+  X
 } from 'lucide-react';
 
 interface StudentDashboardProps {
@@ -126,8 +143,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onRefreshData,
   activeSection = 'overview'
 }) => {
-  const { user, refreshUser, logout } = useAuth();
-  const { t } = useLanguage();
+  const { user, authReady, isAuthenticated, refreshUser, logout } = useAuth();
+  const { t, lang, languages, setLanguage } = useLanguage();
 
   const [currentSection, setCurrentSection] = useState<string>(activeSection);
 
@@ -140,43 +157,82 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [activeCourseView, setActiveCourseView] = useState<{ courseId: string; lessonId?: string } | null>(null);
   const [activeVideo, setActiveVideo] = useState<RecordedClass | null>(null);
 
-  // Filters
-  const [liveFilter, setLiveFilter] = useState<'all' | 'live' | 'upcoming' | 'completed'>('all');
+  // Filters & Live/Recorded/Calendar State
+  const [studentTz, setStudentTz] = useState<string>(() => getBrowserTimezone() || 'Asia/Kolkata');
+  const [selectedLiveDetail, setSelectedLiveDetail] = useState<LiveClass | null>(null);
+  const [liveFilter, setLiveFilter] = useState<'all' | 'live' | 'upcoming' | 'completed' | 'cancelled'>('all');
   const [recSearch, setRecSearch] = useState('');
   const [recCourseFilter, setRecCourseFilter] = useState('all');
+  const [recBatchFilter, setRecBatchFilter] = useState('all');
+  const [recChapterFilter, setRecChapterFilter] = useState('all');
+  const [recTopicFilter, setRecTopicFilter] = useState('all');
+  const [recTeacherFilter, setRecTeacherFilter] = useState('all');
+  const [recViewFilter, setRecViewFilter] = useState<'all' | 'completed' | 'bookmarked'>('all');
   const [materialFilter, setMaterialFilter] = useState('all');
   const [materialSubjectFilter, setMaterialSubjectFilter] = useState('all');
   const [materialSearch, setMaterialSearch] = useState('');
   const [notifOnlyUnread, setNotifOnlyUnread] = useState(false);
+  const [notifCategoryFilter, setNotifCategoryFilter] = useState<string>('all');
+  const [notifSearch, setNotifSearch] = useState('');
+  const [notifPage, setNotifPage] = useState(1);
+  const [showNotifPrefs, setShowNotifPrefs] = useState(false);
 
-  // Live reminders persisted per student
-  const reminderKey = `pf_live_reminders_${user?.id || 'guest'}`;
-  const [liveReminders, setLiveReminders] = useState<Record<string, boolean>>({});
+  // Centralized live class reminders synced with backend
+  const [liveRemindersMap, setLiveRemindersMap] = useState<Record<string, LiveClassReminder>>({});
+  const [reminderBusyId, setReminderBusyId] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Academic Calendar state
+  const [calendarEvents, setCalendarEvents] = useState<AcademicCalendarEvent[]>([]);
+  const [loadingCalendar, setLoadingCalendar] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarTypeFilter, setCalendarTypeFilter] = useState<'all' | 'live_class' | 'exam' | 'assignment'>('all');
+
+  const syncRemindersFromList = (list: LiveClassReminder[]) => {
+    const map: Record<string, LiveClassReminder> = {};
+    list.forEach(r => {
+      map[r.liveClassId] = r;
+    });
+    setLiveRemindersMap(map);
+  };
+
+  const handleToggleLiveReminder = async (liveClassId: string, leadMinutes?: number) => {
+    if (!user?.id) return;
+    setReminderBusyId(liveClassId);
     try {
-      const saved = localStorage.getItem(reminderKey);
-      setLiveReminders(saved ? JSON.parse(saved) : {});
-    } catch {
-      setLiveReminders({});
-    }
-  }, [reminderKey]);
-
-  const toggleLiveReminder = (liveId: string) => {
-    setLiveReminders(prev => {
-      const next = { ...prev, [liveId]: !prev[liveId] };
-      try {
-        localStorage.setItem(reminderKey, JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
+      const existing = liveRemindersMap[liveClassId];
+      const nextEnabled = leadMinutes !== undefined ? true : !existing?.enabled;
+      const res = await api.toggleLiveReminder(liveClassId, {
+        enabled: nextEnabled,
+        leadMinutes: leadMinutes ?? existing?.leadMinutes ?? 15
+      });
+      if (Array.isArray(res?.reminders)) {
+        syncRemindersFromList(res.reminders);
+      } else if (res?.reminder) {
+        setLiveRemindersMap(prev => ({ ...prev, [liveClassId]: res.reminder }));
       }
       showToast(
-        next[liveId]
-          ? t('লাইভ ক্লাস রিমাইন্ডার সেট হয়েছে।', 'Live class reminder enabled.')
-          : t('লাইভ ক্লাস রিমাইন্ডার সরানো হয়েছে।', 'Live class reminder removed.')
+        nextEnabled
+          ? t('লাইভ ক্লাস রিমাইন্ডার সেট হয়েছে।', 'Live class reminder saved & synced.')
+          : t('লাইভ ক্লাস রিমাইন্ডার বন্ধ হয়েছে।', 'Live class reminder disabled.')
       );
-      return next;
-    });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('রিমাইন্ডার সেট করা যায়নি।', 'Failed to update reminder.'));
+    } finally {
+      setReminderBusyId(null);
+    }
+  };
+
+  const loadCalendarEvents = async () => {
+    setLoadingCalendar(true);
+    setCalendarError(null);
+    try {
+      const events = await api.getCalendarEvents();
+      setCalendarEvents(Array.isArray(events) ? events : []);
+    } catch (err) {
+      setCalendarError(err instanceof Error ? err.message : t('ক্যালেন্ডার লোড ব্যর্থ হয়েছে।', 'Failed to load academic calendar.'));
+    } finally {
+      setLoadingCalendar(false);
+    }
   };
 
   // Student Enrolled Program Scope
@@ -195,6 +251,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [selectedDashboardProgram, setSelectedDashboardProgram] = useState<string>('all');
   const [dashboardToast, setDashboardToast] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<PaymentOrder | null>(null);
+  const [studentEnrollments, setStudentEnrollments] = useState<Enrollment[]>([]);
+  const [studentInvoices, setStudentInvoices] = useState<InvoiceRecord[]>([]);
+  const [studentRefunds, setStudentRefunds] = useState<RefundRecord[]>([]);
+  const [activeInvoiceDetail, setActiveInvoiceDetail] = useState<InvoiceRecord | null>(null);
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState<PaymentOrder | null>(null);
+  const [orderActionBusyId, setOrderActionBusyId] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setDashboardToast(msg);
@@ -336,8 +398,23 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [uploadNote, setUploadNote] = useState('');
   const [uploadFileUrl, setUploadFileUrl] = useState('');
   const [uploadFileName, setUploadFileName] = useState('');
+  const [uploadFiles, setUploadFiles] = useState<{ name: string; url: string; mimeType?: string; sizeBytes?: number }[]>([]);
   const [uploadingAsgFile, setUploadingAsgFile] = useState(false);
+  const [submittingAsg, setSubmittingAsg] = useState(false);
+  const [confirmFinalSubmit, setConfirmFinalSubmit] = useState(false);
+  const [uploadActionError, setUploadActionError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [selectedResultAttempt, setSelectedResultAttempt] = useState<ExamAttempt | null>(null);
+
+  // Step 10 My Progress & Results Filter State
+  const [myProgressReport, setMyProgressReport] = useState<StudentMyProgressReport | null>(null);
+  const [loadingProgressReport, setLoadingProgressReport] = useState(false);
+  const [progFilterProgram, setProgFilterProgram] = useState('all');
+  const [progFilterCourse, setProgFilterCourse] = useState('all');
+  const [progFilterSubject, setProgFilterSubject] = useState('all');
+  const [progFilterRange, setProgFilterRange] = useState<'today' | '7d' | '30d' | 'this_month' | 'all'>('30d');
+  const [resultsSearch, setResultsSearch] = useState('');
+  const [resultsRange, setResultsRange] = useState<'all' | '30d' | '7d'>('all');
 
   // Coupon State
   const [couponInput, setCouponInput] = useState('');
@@ -361,12 +438,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const refreshStudentMetrics = async () => {
     if (!user?.id) return;
     try {
-      const [progData, attemptsData, attData, subData, notifData] = await Promise.all([
+      const [progData, attemptsData, attData, subData, notifData, remData, enrData, invData, refData] = await Promise.all([
         api.getProgress(user.id).catch(() => null),
         api.getExamAttempts(user.id).catch(() => []),
         api.getAttendance({ studentId: user.id }).catch(() => ({ records: [], summary: null })),
         api.getAssignmentSubmissions().catch(() => []),
-        api.getNotifications().catch(() => [])
+        api.getNotifications().catch(() => []),
+        api.getLiveReminders().catch(() => []),
+        api.getEnrollments().catch(() => []),
+        api.getInvoices().catch(() => []),
+        api.getRefunds().catch(() => [])
       ]);
       if (progData) setProgress(progData);
       if (Array.isArray(attemptsData)) setExamAttempts(attemptsData);
@@ -376,6 +457,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       }
       if (Array.isArray(subData)) setSubmissions(subData);
       if (Array.isArray(notifData)) setLocalNotifications(notifData);
+      if (Array.isArray(remData)) syncRemindersFromList(remData);
+      if (Array.isArray(enrData)) setStudentEnrollments(enrData);
+      if (Array.isArray(invData)) setStudentInvoices(invData);
+      if (Array.isArray(refData)) setStudentRefunds(refData);
     } catch (err) {
       console.warn('Student metrics load warning', err);
     }
@@ -389,14 +474,41 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setEditBoardId(user?.boardId || '');
     setEditMediumId(user?.mediumId || '');
     setEditClassId(user?.classId || '');
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     refreshStudentMetrics();
-  }, [user?.id]);
+  }, [authReady, isAuthenticated, user?.id]);
+
+  const loadMyProgressReport = async () => {
+    if (!user?.id || !authReady || !getAuthToken()) return;
+    setLoadingProgressReport(true);
+    try {
+      const report = await api.getStudentMyProgress({
+        programId: progFilterProgram,
+        courseId: progFilterCourse,
+        subject: progFilterSubject,
+        range: progFilterRange,
+        tz: studentTz
+      });
+      setMyProgressReport(report);
+    } catch {
+      // ignore fallback gracefully
+    } finally {
+      setLoadingProgressReport(false);
+    }
+  };
 
   useEffect(() => {
-    if (currentSection === 'profile' && user?.id) {
+    if (!authReady || !isAuthenticated || !getAuthToken() || !user?.id) return;
+    if (currentSection === 'profile') {
       loadSessions();
     }
-  }, [currentSection, user?.id]);
+    if (currentSection === 'calendar') {
+      loadCalendarEvents();
+    }
+    if (currentSection === 'progress') {
+      loadMyProgressReport();
+    }
+  }, [currentSection, authReady, isAuthenticated, user?.id, progFilterProgram, progFilterCourse, progFilterSubject, progFilterRange, studentTz]);
 
   // Derived Progress & Analytics
   const completedLessonsCount =
@@ -410,14 +522,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     totalCurriculumItems > 0 ? Math.min(100, Math.round((completedLessonsCount / totalCurriculumItems) * 100)) : 0;
 
   const attendancePercent = attendanceSummary?.attendanceRate ?? user?.attendanceRate ?? null;
+  const publishedAttempts = useMemo(
+    () => examAttempts.filter(a => !a.resultStatus || a.resultStatus === 'published'),
+    [examAttempts]
+  );
   const avgExamPercentage =
-    examAttempts.length > 0
-      ? Math.round(examAttempts.reduce((acc, a) => acc + a.percentage, 0) / examAttempts.length)
+    publishedAttempts.length > 0
+      ? Math.round(publishedAttempts.reduce((acc, a) => acc + a.percentage, 0) / publishedAttempts.length)
       : null;
 
   const topicMasteryList = useMemo(() => {
     const map: Record<string, { score: number; total: number }> = {};
-    examAttempts.forEach(a => {
+    publishedAttempts.forEach(a => {
       (a.topicPerformance || []).forEach(tp => {
         if (!map[tp.topic]) map[tp.topic] = { score: 0, total: 0 };
         map[tp.topic].score += tp.score;
@@ -430,14 +546,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       score: data.score,
       total: data.total
     }));
-  }, [examAttempts]);
+  }, [publishedAttempts]);
 
   const sortedAttemptsChronological = useMemo(
     () =>
-      [...examAttempts].sort(
+      [...publishedAttempts].sort(
         (a, b) => new Date(a.submittedAt || a.startedAt).getTime() - new Date(b.submittedAt || b.startedAt).getTime()
       ),
-    [examAttempts]
+    [publishedAttempts]
   );
 
   // Continue Learning Resolution (cross-platform Web + Mobile App)
@@ -463,7 +579,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const pendingAssignmentsCount = enrolledAssignments.filter(a => {
     const mySub = submissions.find(s => s.assignmentId === a.id && s.studentId === user?.id);
-    return !mySub && a.status !== 'closed';
+    return (
+      a.status !== 'closed' &&
+      (!mySub || mySub.status === 'draft' || mySub.status === 'resubmission_requested')
+    );
   }).length;
 
   const getCourseProgressStats = (course: Course) => {
@@ -503,75 +622,255 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   };
 
-  const handleMarkNotificationRead = async (payload: { notificationId?: string; all?: boolean }) => {
+  const handleMarkNotificationRead = async (payload: {
+    notificationId?: string;
+    notificationIds?: string[];
+    all?: boolean;
+    read?: boolean;
+  }) => {
     try {
-      const res = await api.markNotificationsRead(payload);
+      const res = await api.markNotificationsRead({ ...payload, portal: 'web' });
       if (res?.notifications) setLocalNotifications(res.notifications);
       onRefreshData?.();
     } catch {
-      // ignore
+      showToast(t('নোটিফিকেশন আপডেট করা যায়নি।', 'Failed to update notification status.'));
+    }
+  };
+
+  const handleDismissNotification = async (notificationId: string) => {
+    try {
+      const res = await api.dismissNotification({ notificationId, dismissed: true, portal: 'web' });
+      if (res?.notifications) setLocalNotifications(res.notifications);
+      onRefreshData?.();
+      showToast(t('নোটিফিকেশন বাতিল করা হয়েছে।', 'Notification dismissed.'));
+    } catch {
+      showToast(t('নোটিফিকেশন সরানো যায়নি।', 'Could not dismiss notification.'));
+    }
+  };
+
+  const handleOpenNotificationDeepLink = (n: AppNotification) => {
+    if (!n.read) handleMarkNotificationRead({ notificationId: n.id, read: true });
+    const dl = n.deepLink;
+    if (dl?.courseId && (dl.section === 'courses' || dl.lessonId)) {
+      const foundCourse = enrolledCourses.find(c => c.id === dl.courseId) || courses.find(c => c.id === dl.courseId);
+      if (!foundCourse) {
+        showToast(t('সংশ্লিষ্ট কোর্সটি বর্তমানে উপলব্ধ নয়।', 'Target course is currently unavailable or access ended.'));
+        return;
+      }
+      setActiveCourseView({ courseId: foundCourse.id, lessonId: dl.lessonId });
+      return;
+    }
+    const fallbackSection =
+      n.type === 'live'
+        ? 'live'
+        : n.type === 'exam'
+        ? 'exams'
+        : n.type === 'assignment'
+        ? 'assignments'
+        : n.type === 'material'
+        ? 'materials'
+        : n.type === 'result'
+        ? 'results'
+        : n.type === 'payment'
+        ? 'payments'
+        : n.category === 'live_class'
+        ? 'live'
+        : n.category === 'commerce'
+        ? 'payments'
+        : n.category === 'enrollment'
+        ? 'batches'
+        : 'overview';
+
+    const targetSection = dl?.section || fallbackSection;
+    if (targetSection === 'live' && dl?.liveClassId) {
+      const lc =
+        enrolledLiveClasses.find(l => l.id === dl.liveClassId) ||
+        liveClasses.find(l => l.id === dl.liveClassId);
+      if (lc) {
+        setSelectedLiveDetail(lc);
+        return;
+      }
+    }
+    if (targetSection === 'exams' && dl?.examId) {
+      const ex = enrolledExams.find(e => e.id === dl.examId);
+      if (!ex && exams.some(e => e.id === dl.examId)) {
+        showToast(t('এই পরীক্ষাটি আপনার এনরোল করা কোর্সের বাইরে।', 'Exam is outside your active enrollment access.'));
+        return;
+      }
+    }
+    setCurrentSection(targetSection === 'dashboard' ? 'overview' : targetSection);
+  };
+
+  const handleDownloadOwnSubmissionFile = async (submissionId: string, fileUrl?: string, fileName?: string) => {
+    try {
+      const res = await api.getSignedContentUrl({
+        type: 'assignment_submission',
+        id: submissionId,
+        fileUrl
+      });
+      if (res?.url) {
+        const a = document.createElement('a');
+        a.href = res.url;
+        a.download = fileName || 'submission_file';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('ফাইল ডাউনলোড ব্যর্থ হয়েছে।', 'Could not download submitted file.'));
     }
   };
 
   const handleAssignmentFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !uploadModalAsg) return;
+    const selectedFiles = Array.from<File>(e.target.files || []);
+    if (selectedFiles.length === 0 || !uploadModalAsg) return;
+    const maxAllowed = uploadModalAsg.maxFiles || (uploadModalAsg.submissionType === 'multiple_files' ? 5 : 3);
+    const allowMultiple = uploadModalAsg.submissionType === 'multiple_files' || uploadModalAsg.submissionType === 'mixed' || !uploadModalAsg.submissionType;
+    if (allowMultiple && uploadFiles.length + selectedFiles.length > maxAllowed) {
+      setUploadActionError(t(`সর্বোচ্চ ${maxAllowed}টি ফাইল আপলোড করা যাবে।`, `Maximum ${maxAllowed} file(s) allowed per submission.`));
+      return;
+    }
+    setUploadActionError(null);
     setUploadingAsgFile(true);
     try {
-      const res = await api.uploadFile(file, {
-        visibility: 'protected',
-        courseId: uploadModalAsg.courseId
-      });
-      if (res?.asset?.url) {
-        setUploadFileUrl(res.asset.url);
-        setUploadFileName(file.name);
-        showToast(t('সমাধান ফাইল আপলোড সম্পন্ন!', 'Solution file uploaded!'));
+      const uploadedBatch: { name: string; url: string; mimeType?: string; sizeBytes?: number }[] = [];
+      for (const file of selectedFiles) {
+        const res = await api.uploadFile(file, {
+          visibility: 'protected',
+          courseId: uploadModalAsg.courseId
+        });
+        if (res?.asset?.url) {
+          uploadedBatch.push({
+            name: file.name,
+            url: res.asset.url,
+            mimeType: file.type,
+            sizeBytes: file.size
+          });
+        }
       }
-    } catch {
-      showToast(t('ফাইল আপলোড ব্যর্থ হয়েছে।', 'File upload failed.'));
+      if (uploadedBatch.length > 0) {
+        const nextList = allowMultiple ? [...uploadFiles, ...uploadedBatch] : [uploadedBatch[0]];
+        setUploadFiles(nextList);
+        setUploadFileUrl(nextList[0].url);
+        setUploadFileName(nextList[0].name);
+        showToast(t('সমাধান ফাইল আপলোড সম্পন্ন!', 'Solution file(s) uploaded!'));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('ফাইল আপলোড ব্যর্থ হয়েছে।', 'File upload failed.');
+      setUploadActionError(msg);
+      showToast(msg);
     } finally {
       setUploadingAsgFile(false);
+      e.target.value = '';
     }
   };
 
-  const handleAssignmentSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveOrSubmitAssignment = async (isDraft: boolean) => {
     if (!uploadModalAsg || !user?.id) return;
+    setUploadActionError(null);
+    setSubmittingAsg(true);
     try {
       await api.submitAssignment({
         assignmentId: uploadModalAsg.id,
         studentId: user.id,
         studentName: user.name,
         notes: uploadNote,
-        fileName: uploadFileName || `${user.name.replace(/\s+/g, '_')}_Solution.pdf`,
-        fileUrl: uploadFileUrl || undefined
+        responseText: uploadNote,
+        fileName: uploadFiles[0]?.name || uploadFileName || (isDraft ? 'Draft' : `${user.name.replace(/\s+/g, '_')}_Solution.pdf`),
+        fileUrl: uploadFiles[0]?.url || uploadFileUrl || undefined,
+        files: uploadFiles,
+        isDraft
       });
       await refreshStudentMetrics();
-      setUploadSuccess(true);
-      setTimeout(() => {
-        setUploadModalAsg(null);
-        setUploadSuccess(false);
-        setUploadNote('');
-        setUploadFileUrl('');
-        setUploadFileName('');
-      }, 1300);
+      setConfirmFinalSubmit(false);
+      if (isDraft) {
+        showToast(t('খসড়া সংরক্ষিত হয়েছে!', 'Draft saved! You can continue editing before submitting.'));
+      } else {
+        setUploadSuccess(true);
+        setTimeout(() => {
+          setUploadModalAsg(null);
+          setUploadSuccess(false);
+          setUploadNote('');
+          setUploadFileUrl('');
+          setUploadFileName('');
+          setUploadFiles([]);
+          setConfirmFinalSubmit(false);
+        }, 1200);
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('জমা দিতে সমস্যা হয়েছে।', 'Failed to submit assignment.'));
+      const msg = err instanceof Error ? err.message : t('জমা দিতে সমস্যা হয়েছে।', 'Failed to submit assignment.');
+      setUploadActionError(msg);
+      showToast(msg);
+    } finally {
+      setSubmittingAsg(false);
     }
   };
 
   const handleApplyCoupon = async () => {
-    if (!couponInput) return;
+    if (!couponInput.trim()) return;
     try {
-      const res = await api.validateCoupon(couponInput);
+      const res = await api.validateCoupon(couponInput.trim());
       if (res.valid && res.coupon) {
-        setCouponMessage(t(`কুপন প্রয়োগ হয়েছে! ${res.coupon.discountPercent}% ছাড়`, `Coupon valid! ${res.coupon.discountPercent}% off`));
+        const desc =
+          res.coupon.discountType === 'fixed'
+            ? `₹${res.coupon.fixedAmount || 0}`
+            : `${res.coupon.discountPercent}%`;
+        setCouponMessage(t(`কুপন বৈধ! ${desc} ছাড় প্রযোজ্য`, `Coupon valid! ${desc} discount`));
       } else {
-        setCouponMessage(t('কুপনটি সঠিক নয়।', 'Invalid coupon code.'));
+        setCouponMessage(res.message || t('কুপনটি সঠিক নয়।', 'Coupon is invalid or expired.'));
       }
     } catch {
       setCouponMessage(t('ত্রুটি হয়েছে।', 'Error validating coupon.'));
     }
+  };
+
+  const handleRetryOrder = async (orderId: string) => {
+    setOrderActionBusyId(orderId);
+    try {
+      await api.retryOrder(orderId);
+      await refreshStudentMetrics();
+      onRefreshData?.();
+      showToast(t('নতুন পেমেন্ট প্রচেষ্টা রেকর্ড হয়েছে।', 'New payment retry initiated cleanly.'));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('রিট্রাই করা যায়নি।', 'Failed to retry payment.'));
+    } finally {
+      setOrderActionBusyId(null);
+    }
+  };
+
+  const handleConfirmCancelOrder = async () => {
+    if (!confirmCancelOrder) return;
+    setOrderActionBusyId(confirmCancelOrder.id);
+    try {
+      await api.cancelOrder(confirmCancelOrder.id, 'Cancelled by student');
+      setConfirmCancelOrder(null);
+      await refreshStudentMetrics();
+      onRefreshData?.();
+      showToast(t('অর্ডার বাতিল করা হয়েছে।', 'Order cancelled cleanly.'));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('অর্ডার বাতিল ব্যর্থ হয়েছে।', 'Failed to cancel order.'));
+    } finally {
+      setOrderActionBusyId(null);
+    }
+  };
+
+  const handleOpenInvoiceForOrder = async (ord: PaymentOrder) => {
+    const localInv = studentInvoices.find(i => i.orderId === ord.id || i.invoiceNumber === ord.invoiceNumber);
+    if (localInv) {
+      setActiveInvoiceDetail(localInv);
+      return;
+    }
+    if (ord.invoiceId) {
+      try {
+        const fetched = await api.getInvoiceById(ord.invoiceId);
+        setActiveInvoiceDetail(fetched);
+        return;
+      } catch {
+        // fallback to legacy receipt
+      }
+    }
+    setReceiptOrder(ord);
   };
 
   if (activeCourseView) {
@@ -604,9 +903,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const navItems = [
     { id: 'overview', labelBn: 'ড্যাশবোর্ড ওভারভিউ', labelEn: 'Overview', icon: BookOpen },
-    { id: 'learning', labelBn: 'আমার লার্নিং ও অগ্রগতি', labelEn: 'My Learning', icon: GraduationCap },
+    { id: 'learning', labelBn: 'আমার লার্নিং', labelEn: 'My Learning', icon: GraduationCap },
+    { id: 'progress', labelBn: 'আমার প্রগতি ও বিশ্লেষণ', labelEn: 'My Progress', icon: TrendingUp },
     { id: 'batches', labelBn: 'আমার ব্যাচ ও রুটিন', labelEn: 'Batches & Schedule', icon: Award },
     { id: 'live', labelBn: 'লাইভ ক্লাসসমূহ', labelEn: 'Live Classes', icon: Video },
+    { id: 'calendar', labelBn: 'একাডেমিক ক্যালেন্ডার', labelEn: 'Academic Calendar', icon: Calendar },
     { id: 'recorded', labelBn: 'রেকর্ডেড লেকচার', labelEn: 'Recorded Classes', icon: Play },
     { id: 'materials', labelBn: 'স্টাডি মেটেরিয়ালস', labelEn: 'Study Materials', icon: FileText },
     { id: 'assignments', labelBn: 'হোমওয়ার্ক ও অ্যাসাইনমেন্ট', labelEn: 'Assignments', icon: Upload, badge: pendingAssignmentsCount || undefined },
@@ -623,8 +924,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const isBookmarked = (itemId: string) =>
     Boolean(progress?.bookmarks?.some(b => b.itemId === itemId));
 
+  const recChapters = Array.from(new Set(enrolledRecordings.map(r => r.chapter).filter(Boolean)));
+  const recTopics = Array.from(new Set(enrolledRecordings.map(r => r.topic).filter(Boolean))) as string[];
+  const recTeachers = Array.from(new Set(enrolledRecordings.map(r => r.teacherName).filter(Boolean))) as string[];
+
   const filteredRecordings = enrolledRecordings.filter(r => {
     if (recCourseFilter !== 'all' && r.courseId !== recCourseFilter) return false;
+    if (recBatchFilter !== 'all' && r.batchId !== recBatchFilter) return false;
+    if (recChapterFilter !== 'all' && r.chapter !== recChapterFilter) return false;
+    if (recTopicFilter !== 'all' && r.topic !== recTopicFilter) return false;
+    if (recTeacherFilter !== 'all' && r.teacherName !== recTeacherFilter) return false;
+    if (recViewFilter === 'completed' && !progress?.completedRecordingIds?.includes(r.id)) return false;
+    if (recViewFilter === 'bookmarked' && !isBookmarked(r.id)) return false;
     const q = recSearch.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -632,6 +943,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (r.titleBn || '').toLowerCase().includes(q) ||
       r.chapter.toLowerCase().includes(q) ||
       (r.chapterBn || '').toLowerCase().includes(q) ||
+      (r.topic || '').toLowerCase().includes(q) ||
+      (r.teacherName || '').toLowerCase().includes(q) ||
       r.subject.toLowerCase().includes(q)
     );
   });
@@ -650,9 +963,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     );
   });
 
-  const filteredLiveClasses = enrolledLiveClasses.filter(lc =>
-    liveFilter === 'all' ? true : lc.status === liveFilter
-  );
+  const filteredLiveClasses = enrolledLiveClasses.filter(lc => {
+    const eff = lc.effectiveStatus || lc.lifecycleStatus || lc.status;
+    if (liveFilter === 'all') return true;
+    if (liveFilter === 'upcoming') return eff === 'upcoming' || eff === 'published' || eff === 'scheduled' || eff === 'rescheduled' || lc.status === 'upcoming';
+    return eff === liveFilter || lc.status === liveFilter;
+  });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
@@ -751,6 +1067,59 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {/* 1. OVERVIEW SECTION */}
         {currentSection === 'overview' && (
           <div className="space-y-6">
+            {/* Pinned Active Important / Emergency Banners */}
+            {effectiveNotifications
+              .filter(
+                n =>
+                  (!n.status || n.status === 'published') &&
+                  (n.isEmergency || n.isBannerPinned || n.priority === 'high')
+              )
+              .slice(0, 2)
+              .map(banner => (
+                <div
+                  key={banner.id}
+                  className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                    banner.isEmergency
+                      ? 'bg-red-950 text-white border-red-500/60'
+                      : 'bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 border-[#FF9933]/50'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className={`px-2 py-0.5 rounded font-black uppercase text-[10px] shrink-0 mt-0.5 ${
+                        banner.isEmergency ? 'bg-red-600 text-white' : 'bg-[#FF9933] text-black'
+                      }`}
+                    >
+                      {banner.isEmergency ? t('জরুরি', 'Emergency') : t('গুরুত্বপূর্ণ', 'Important')}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-black text-sm truncate">
+                        {t(banner.titleBn || banner.title, banner.title)}
+                      </p>
+                      <p className="opacity-90 line-clamp-2 mt-0.5">
+                        {t(banner.messageBn || banner.message, banner.message)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenNotificationDeepLink(banner)}
+                      className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black font-bold"
+                    >
+                      {t('বিস্তারিত দেখুন', 'Open')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissNotification(banner.id)}
+                      className="px-2.5 py-1.5 rounded-xl bg-black/10 dark:bg-white/10 font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+
             {/* Welcome + Continue Learning Split Hero */}
             <div className="bg-neutral-950 text-white rounded-3xl p-6 sm:p-8 border border-neutral-800 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-7 space-y-3">
@@ -1007,7 +1376,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <span>{t('পরবর্তী লাইভ ক্লাস', 'Upcoming Live Class')}</span>
                     </span>
                     {nextLive && (
-                      <span className="font-mono text-[11px] font-bold uppercase text-[#FF9933]">{nextLive.status}</span>
+                      <span className="font-mono text-[11px] font-bold uppercase text-[#FF9933]">
+                        {nextLive.effectiveStatus || nextLive.lifecycleStatus || nextLive.status}
+                      </span>
                     )}
                   </div>
                   {nextLive ? (
@@ -1015,8 +1386,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <h4 className="text-sm font-bold text-neutral-900 dark:text-white">
                         {t(nextLive.titleBn || nextLive.title, nextLive.title)}
                       </h4>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                        {nextLive.teacherName} · {new Date(nextLive.scheduledAt).toLocaleString()} · {nextLive.durationMinutes}m
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">
+                        {nextLive.teacherName} · {formatDateTimeInTz(nextLive.scheduledStartTime || nextLive.scheduledAt, studentTz)} · {nextLive.durationMinutes}m
                       </p>
                     </>
                   ) : (
@@ -1025,23 +1396,28 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </p>
                   )}
                 </div>
-                {nextLive && safeExternalUrl(nextLive.meetUrl) ? (
-                  <a
-                    href={safeExternalUrl(nextLive.meetUrl) || '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full py-2.5 bg-[#FF9933] text-black font-bold text-xs rounded-xl hover:bg-[#ffaa55] text-center"
-                  >
-                    {t('লাইভ ক্লাসে যোগ দিন', 'Join Live Session')}
-                  </a>
-                ) : nextLive ? (
-                  <button
-                    type="button"
-                    onClick={() => setCurrentSection('live')}
-                    className="w-full py-2.5 bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 font-bold text-xs rounded-xl"
-                  >
-                    {t('লাইভ সূচী দেখুন', 'View Live Schedule')}
-                  </button>
+                {nextLive ? (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLiveDetail(nextLive)}
+                      className="flex-1 py-2.5 bg-[#FF9933] text-black font-bold text-xs rounded-xl hover:bg-[#ffaa55] text-center flex items-center justify-center gap-1.5"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>
+                        {nextLive.canJoinNow
+                          ? t('লাইভ ক্লাসে যোগ দিন', 'Join Verified Room')
+                          : t('সেশন বিস্তারিত দেখুন', 'Open Class Room')}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentSection('live')}
+                      className="px-3 py-2.5 bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 font-bold text-xs rounded-xl"
+                    >
+                      {t('সব সূচী', 'All')}
+                    </button>
+                  </div>
                 ) : null}
               </div>
 
@@ -1063,22 +1439,31 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   </div>
                   {examAttempts.length > 0 ? (
                     <div className="space-y-2">
-                      {examAttempts.slice(0, 2).map(att => (
-                        <div
-                          key={att.id}
-                          className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-bold text-neutral-900 dark:text-white truncate">{att.examTitle}</p>
-                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                              {new Date(att.submittedAt).toLocaleDateString()}
-                            </p>
+                      {examAttempts.slice(0, 2).map(att => {
+                        const isPublished = !att.resultStatus || att.resultStatus === 'published';
+                        return (
+                          <div
+                            key={att.id}
+                            className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between text-xs gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-neutral-900 dark:text-white truncate">{att.examTitle}</p>
+                              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                                {new Date(att.submittedAt).toLocaleDateString()}
+                              </p>
+                            </div>
+                            {isPublished ? (
+                              <span className="font-mono font-black text-[#FF9933] tabular-nums shrink-0">
+                                {att.percentage}%
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300 shrink-0">
+                                {t('মূল্যায়নাধীন', 'Pending Review')}
+                              </span>
+                            )}
                           </div>
-                          <span className="font-mono font-black text-[#FF9933] tabular-nums shrink-0">
-                            {att.percentage}%
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : enrolledExams.length > 0 ? (
                     <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 text-xs">
@@ -1230,6 +1615,43 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               })}
             </div>
 
+            {/* Centralized Enrollment Lifecycle Records */}
+            {studentEnrollments.length > 0 && (
+              <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-300 flex items-center justify-between">
+                  <span>{t('আমার এনরোলমেন্ট স্ট্যাটাস ও মেয়াদ', 'My Enrollment Records & Validity')}</span>
+                  <span className="font-mono text-neutral-500">{studentEnrollments.length} records</span>
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {studentEnrollments.map(enr => {
+                    const matchedCourse = courses.find(c => c.id === enr.courseId);
+                    const badgeColor =
+                      enr.status === 'active' || enr.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : enr.status === 'pending'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                        : 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300';
+                    return (
+                      <div key={enr.id} className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 text-xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-neutral-900 dark:text-white truncate">
+                            {matchedCourse ? t(matchedCourse.titleBn || matchedCourse.title, matchedCourse.title) : enr.courseId}
+                          </p>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {enr.batchName ? `${enr.batchName} · ` : ''}{enr.source || 'paid'} · {enr.enrolledAt.split('T')[0]}
+                            {enr.expiresAt ? ` → Exp ${enr.expiresAt.split('T')[0]}` : ''}
+                          </p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase shrink-0 ${badgeColor}`}>
+                          {enr.status}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Bookmarks & Learning History */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
@@ -1311,6 +1733,500 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
         )}
 
+        {/* 2B. DEDICATED MY PROGRESS & LEARNING ANALYTICS HUB */}
+        {currentSection === 'progress' && (
+          <div className="space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-black text-neutral-900 dark:text-white">
+                  {t('আমার প্রগতি ও লার্নিং বিশ্লেষণ', 'My Progress & Learning Analytics')}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  {t(
+                    'কোর্স ও অধ্যায় সমাপ্তি, প্র্যাকটিস দক্ষতা, অ্যাসাইনমেন্ট, পরীক্ষা ও দৈনিক লার্নিং অ্যাক্টিভিটি',
+                    'Real-time course & chapter completion, practice accuracy, assignments, exams & learning timeline'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadMyProgressReport}
+                disabled={loadingProgressReport}
+                className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-bold text-neutral-800 dark:text-neutral-200 hover:border-[#FF9933] inline-flex items-center gap-1.5 self-start"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#FF9933] ${loadingProgressReport ? 'animate-spin' : ''}`} />
+                <span>{t('রিফ্রেশ', 'Refresh')}</span>
+              </button>
+            </div>
+
+            {/* Filters Bar */}
+            <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-500 dark:text-neutral-400 mb-1">
+                  {t('প্রোগ্রাম', 'Program')}
+                </label>
+                <select
+                  value={progFilterProgram}
+                  onChange={e => setProgFilterProgram(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-white font-semibold"
+                >
+                  <option value="all">{t('সকল প্রোগ্রাম', 'All Programs')}</option>
+                  {programs.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-500 dark:text-neutral-400 mb-1">
+                  {t('কোর্স', 'Course')}
+                </label>
+                <select
+                  value={progFilterCourse}
+                  onChange={e => setProgFilterCourse(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-white font-semibold"
+                >
+                  <option value="all">{t('সকল এনরোলড কোর্স', 'All Enrolled Courses')}</option>
+                  {enrolledCourses.map(c => (
+                    <option key={c.id} value={c.id}>{t(c.titleBn || c.title, c.title)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-500 dark:text-neutral-400 mb-1">
+                  {t('বিষয়', 'Subject')}
+                </label>
+                <select
+                  value={progFilterSubject}
+                  onChange={e => setProgFilterSubject(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-white font-semibold"
+                >
+                  <option value="all">{t('সকল বিষয়', 'All Subjects')}</option>
+                  {Array.from(new Set(enrolledCourses.map(c => c.subject).filter(Boolean))).map(sub => (
+                    <option key={sub} value={sub}>{sub}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-500 dark:text-neutral-400 mb-1">
+                  {t('সময়কাল', 'Date Range')}
+                </label>
+                <select
+                  value={progFilterRange}
+                  onChange={e => setProgFilterRange(e.target.value as typeof progFilterRange)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-white font-semibold"
+                >
+                  <option value="today">{t('আজ', 'Today')}</option>
+                  <option value="7d">{t('গত ৭ দিন', 'Last 7 Days')}</option>
+                  <option value="30d">{t('গত ৩০ দিন', 'Last 30 Days')}</option>
+                  <option value="this_month">{t('এই মাস', 'This Month')}</option>
+                  <option value="all">{t('সর্বমোট', 'All Time')}</option>
+                </select>
+              </div>
+            </div>
+
+            {loadingProgressReport && !myProgressReport ? (
+              <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-10 text-center text-xs text-neutral-500">
+                {t('বাস্তবসম্মত প্রগতি রিপোর্ট লোড হচ্ছে...', 'Computing your real learning progress report...')}
+              </div>
+            ) : myProgressReport ? (
+              <>
+                {/* Continue Learning Card */}
+                {myProgressReport.continueLearning && (
+                  <div className="bg-neutral-950 text-white rounded-2xl border border-neutral-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF9933]">
+                        {t('শেখা চালিয়ে যাও · সিঙ্কড চেকপয়েন্ট', 'Continue Learning · Synced Checkpoint')}
+                      </span>
+                      <h4 className="text-base font-black text-white truncate">
+                        {myProgressReport.continueLearning.title}
+                      </h4>
+                      <p className="text-xs text-neutral-400 tabular-nums">
+                        {myProgressReport.continueLearning.courseTitle}
+                        {myProgressReport.continueLearning.chapterTitle ? ` · ${myProgressReport.continueLearning.chapterTitle}` : ''}
+                        {' · '}
+                        {myProgressReport.continueLearning.completionPercentage}%
+                        {myProgressReport.continueLearning.platform ? ` (${myProgressReport.continueLearning.platform})` : ''}
+                      </p>
+                    </div>
+                    {myProgressReport.continueLearning.courseId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveCourseView({
+                            courseId: myProgressReport.continueLearning!.courseId!,
+                            lessonId: myProgressReport.continueLearning!.itemId
+                          })
+                        }
+                        className="px-4 py-2.5 rounded-xl bg-[#FF9933] text-black font-black text-xs hover:bg-[#ffaa55] inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{t('পুনরায় শুরু করুন', 'Resume Lesson')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* 5 Summary KPI Tiles */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                      {t('কোর্স অগ্রগতি', 'Course Completion')}
+                    </p>
+                    <p className="text-2xl font-black text-[#FF9933] tabular-nums mt-1">
+                      {myProgressReport.summary.overallCourseCompletionPct !== null
+                        ? `${myProgressReport.summary.overallCourseCompletionPct}%`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
+                      {myProgressReport.summary.completedLessonsCount}/{myProgressReport.summary.totalLessonsCount} {t('পাঠ', 'lessons')}
+                    </p>
+                  </div>
+
+                  <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                      {t('দেখার সময়', 'Watch Time')}
+                    </p>
+                    <p className="text-2xl font-black text-neutral-900 dark:text-white tabular-nums mt-1">
+                      {myProgressReport.summary.totalWatchMinutes}m
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
+                      {myProgressReport.summary.recordingsWatchedCount} {t('রেকর্ডিং', 'recordings')}
+                    </p>
+                  </div>
+
+                  <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                      {t('প্র্যাকটিস দক্ষতা', 'Practice Accuracy')}
+                    </p>
+                    <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-1">
+                      {myProgressReport.summary.practiceAccuracyPct !== null
+                        ? `${myProgressReport.summary.practiceAccuracyPct}%`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
+                      {myProgressReport.summary.practiceAttemptedCount > 0
+                        ? `${myProgressReport.summary.practiceAttemptedCount} ${t('প্রশ্ন', 'attempted')}`
+                        : t('এখনো প্র্যাকটিস নেই', 'No practice data yet')}
+                    </p>
+                  </div>
+
+                  <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                      {t('অ্যাসাইনমেন্ট গড়', 'Assignment Avg')}
+                    </p>
+                    <p className="text-2xl font-black text-neutral-900 dark:text-white tabular-nums mt-1">
+                      {myProgressReport.summary.assignmentAvgPct !== null
+                        ? `${myProgressReport.summary.assignmentAvgPct}%`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
+                      {myProgressReport.summary.assignmentsSubmittedCount}/{myProgressReport.summary.assignmentsTotalCount} {t('জমা', 'submitted')}
+                    </p>
+                  </div>
+
+                  <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                      {t('প্রকাশিত পরীক্ষার গড়', 'Published Exam Avg')}
+                    </p>
+                    <p className="text-2xl font-black text-neutral-900 dark:text-white tabular-nums mt-1">
+                      {myProgressReport.summary.examAvgPct !== null
+                        ? `${myProgressReport.summary.examAvgPct}%`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
+                      {myProgressReport.summary.publishedExamsCount} {t('প্রকাশিত', 'published')} · {myProgressReport.summary.activeDaysInRange}d {t('সক্রিয়', 'active')}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Course & Chapter Completion Breakdown */}
+                <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+                  <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                    {t('কোর্স ও অধ্যায়ভিত্তিক প্রগতি', 'Course & Chapter Completion Breakdown')}
+                  </h4>
+                  {myProgressReport.courses.length === 0 ? (
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      {t('নির্বাচিত ফিল্টারে কোনো এনরোলড কোর্স পাওয়া যায়নি।', 'No enrolled courses match the selected filters.')}
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      {myProgressReport.courses.map(cb => (
+                        <div
+                          key={cb.courseId}
+                          className="p-4 rounded-xl bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-200 dark:border-neutral-800 space-y-3"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <h5 className="text-sm font-extrabold text-neutral-900 dark:text-white">
+                                {t(cb.courseTitleBn || cb.courseTitle, cb.courseTitle)}
+                              </h5>
+                              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
+                                {cb.completedLessons}/{cb.totalLessons} {t('সম্পন্ন', 'completed')} · {cb.inProgressLessons} {t('চলমান', 'in progress')} · {cb.completionRule.replace(/_/g, ' ')}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="font-mono font-black text-sm text-[#FF9933] tabular-nums">
+                                {cb.completionPercentage}%
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setActiveCourseView({ courseId: cb.courseId })}
+                                className="px-3 py-1.5 rounded-lg bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black text-[11px] font-bold"
+                              >
+                                {t('কোর্স খুলুন', 'Open Course')}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="w-full h-1.5 bg-neutral-200 dark:bg-neutral-700 rounded-full overflow-hidden">
+                            <div className="h-full bg-[#FF9933] rounded-full" style={{ width: `${cb.completionPercentage}%` }} />
+                          </div>
+                          {cb.chapters.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+                              {cb.chapters.map(ch => (
+                                <div
+                                  key={ch.chapterId}
+                                  className="px-3 py-2 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200/70 dark:border-neutral-700/70 text-xs flex items-center justify-between gap-2"
+                                >
+                                  <span className="truncate font-medium text-neutral-800 dark:text-neutral-200">
+                                    {t(ch.titleBn || ch.title, ch.title)}
+                                  </span>
+                                  <span className="font-mono text-[11px] font-bold text-neutral-600 dark:text-neutral-300 tabular-nums shrink-0">
+                                    {ch.completedLessons}/{ch.totalLessons} ({ch.completionPercentage}%)
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Practice Performance & Assignment Performance */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {/* Practice Breakdown */}
+                  <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                        {t('প্র্যাকটিস প্রশ্নব্যাঙ্ক বিশ্লেষণ', 'Practice Performance')}
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentSection('qbank')}
+                        className="text-xs font-bold text-[#FF9933] hover:underline"
+                      >
+                        {t('প্র্যাকটিস করুন →', 'Open Practice →')}
+                      </button>
+                    </div>
+                    {myProgressReport.practiceStats.attemptedCount === 0 ? (
+                      <div className="p-5 rounded-xl bg-neutral-50 dark:bg-neutral-800/40 text-center space-y-2 text-xs text-neutral-500 dark:text-neutral-400">
+                        <p>{t('নির্বাচিত সময়ে এখনো কোনো প্র্যাকটিস প্রশ্ন সমাধান করা হয়নি।', 'No practice data yet for this time period.')}</p>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentSection('qbank')}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#FF9933] text-black font-bold text-xs"
+                        >
+                          {t('প্র্যাকটিস শুরু করুন', 'Start Practice Set')}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3 text-xs">
+                        <div className="grid grid-cols-3 gap-2">
+                          {myProgressReport.practiceStats.difficultyAccuracy.map(d => (
+                            <div
+                              key={d.difficulty}
+                              className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700"
+                            >
+                              <p className="uppercase text-[10px] font-bold text-neutral-500">{d.difficulty}</p>
+                              <p className="text-base font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
+                                {d.accuracyPct !== null ? `${d.accuracyPct}%` : '—'}
+                              </p>
+                              <p className="text-[10px] text-neutral-500 tabular-nums">{d.attempted} Qs</p>
+                            </div>
+                          ))}
+                        </div>
+                        {myProgressReport.practiceStats.topicAccuracy.length > 0 && (
+                          <div className="space-y-2 pt-1">
+                            {myProgressReport.practiceStats.topicAccuracy.slice(0, 5).map(tp => (
+                              <div key={tp.topic} className="space-y-1">
+                                <div className="flex justify-between font-semibold">
+                                  <span className="truncate text-neutral-800 dark:text-neutral-200">{tp.topic}</span>
+                                  <span className="font-mono text-[#FF9933] tabular-nums">
+                                    {tp.accuracyPct}% ({tp.attempted})
+                                  </span>
+                                </div>
+                                <div className="w-full h-1.5 bg-neutral-100 dark:bg-neutral-800 rounded-full overflow-hidden">
+                                  <div className="h-full bg-[#FF9933] rounded-full" style={{ width: `${tp.accuracyPct}%` }} />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Assignment Performance */}
+                  <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                        {t('অ্যাসাইনমেন্ট অগ্রগতি ও ফলাফল', 'Assignment Performance')}
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentSection('assignments')}
+                        className="text-xs font-bold text-[#FF9933] hover:underline"
+                      >
+                        {t('সব দেখুন →', 'View All →')}
+                      </button>
+                    </div>
+                    {myProgressReport.assignmentStats.items.length === 0 ? (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        {t('কোনো অ্যাসাইনমেন্ট এখনো নির্ধারিত নেই।', 'No assignments assigned yet.')}
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {myProgressReport.assignmentStats.items.map(asg => (
+                          <div
+                            key={asg.assignmentId}
+                            className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-neutral-900 dark:text-white truncate">{asg.title}</p>
+                              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono">
+                                Due: {asg.deadline}
+                                {asg.isLate ? ' · Late' : ''}
+                                {asg.gradeRevisionsCount ? ` · ${asg.gradeRevisionsCount} revision(s)` : ''}
+                              </p>
+                              {asg.feedback && (
+                                <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5 line-clamp-1">
+                                  {asg.feedback}
+                                </p>
+                              )}
+                            </div>
+                            <div className="text-right shrink-0 font-mono tabular-nums">
+                              {asg.percentage !== undefined ? (
+                                <>
+                                  <span className="font-black text-emerald-600 dark:text-emerald-400">
+                                    {asg.marksAwarded}/{asg.totalMarks}
+                                  </span>
+                                  <p className="text-[10px] text-neutral-500">{asg.percentage}%</p>
+                                </>
+                              ) : (
+                                <span className="text-[11px] font-bold uppercase text-amber-600 dark:text-amber-400">
+                                  {asg.submissionStatus === 'evaluating'
+                                    ? t('মূল্যায়নাধীন', 'Evaluating')
+                                    : asg.submissionStatus === 'submitted'
+                                    ? t('জমা হয়েছে', 'Submitted')
+                                    : t('অসম্পূর্ণ', 'Pending')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Unified Bookmarks + Recent Learning Activity Timeline */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {/* Unified Bookmarks */}
+                  <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
+                    <h4 className="text-sm font-black text-neutral-900 dark:text-white flex items-center gap-1.5">
+                      <Bookmark className="w-4 h-4 text-[#FF9933]" />
+                      <span>{t('সংরক্ষিত বুকমার্ক (পাঠ, ভিডিও ও প্রশ্ন)', 'Unified Bookmarks')}</span>
+                    </h4>
+                    {myProgressReport.bookmarks.contentBookmarks.length === 0 &&
+                    myProgressReport.bookmarks.bookmarkedQuestions.length === 0 ? (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        {t('এখনো কোনো পাঠ, ভিডিও বা প্রশ্ন বুকমার্ক করা হয়নি।', 'No bookmarked lessons, videos, or practice questions yet.')}
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-72 overflow-y-auto pr-1 text-xs">
+                        {myProgressReport.bookmarks.contentBookmarks.map(bm => (
+                          <button
+                            key={bm.id}
+                            type="button"
+                            onClick={() => {
+                              if (bm.itemType === 'lesson' && bm.courseId) {
+                                setActiveCourseView({ courseId: bm.courseId, lessonId: bm.itemId });
+                              } else if (bm.itemType === 'recording') {
+                                const rec = recordedClasses.find(r => r.id === bm.itemId);
+                                if (rec) setActiveVideo(rec);
+                              } else {
+                                setCurrentSection('materials');
+                              }
+                            }}
+                            className="w-full p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 hover:border-[#FF9933] flex items-center justify-between text-left"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-neutral-900 dark:text-white truncate">{bm.title || bm.itemId}</p>
+                              <p className="text-[10px] font-mono uppercase text-[#FF9933]">{bm.itemType}</p>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                          </button>
+                        ))}
+                        {myProgressReport.bookmarks.bookmarkedQuestions.map(q => (
+                          <button
+                            key={q.id}
+                            type="button"
+                            onClick={() => setCurrentSection('qbank')}
+                            className="w-full p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 hover:border-[#FF9933] flex items-center justify-between text-left"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-neutral-900 dark:text-white truncate">{q.questionText}</p>
+                              <p className="text-[10px] font-mono text-neutral-500">
+                                Question · {q.topic} · {q.difficulty}
+                              </p>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-[#FF9933] shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Learning Activity Stream */}
+                  <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
+                    <h4 className="text-sm font-black text-neutral-900 dark:text-white flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-[#FF9933]" />
+                      <span>{t('সাম্প্রতিক লার্নিং অ্যাক্টিভিটি', 'Recent Learning Activity')}</span>
+                    </h4>
+                    {myProgressReport.recentActivity.length === 0 ? (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        {t('এই সময়ে কোনো লার্নিং অ্যাক্টিভিটি রেকর্ড হয়নি।', 'No recent learning activity recorded in this period.')}
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-72 overflow-y-auto pr-1 text-xs">
+                        {myProgressReport.recentActivity.slice(0, 20).map(ev => (
+                          <div
+                            key={ev.id}
+                            className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-neutral-900 dark:text-white truncate">
+                                {ev.title || ev.eventType.replace(/_/g, ' ')}
+                              </p>
+                              <p className="text-[10px] font-mono text-neutral-500">
+                                {ev.eventType.replace(/_/g, ' ')} {ev.platform ? `· ${ev.platform}` : ''}
+                              </p>
+                            </div>
+                            <span className="text-[10px] font-mono text-neutral-500 shrink-0 tabular-nums">
+                              {new Date(ev.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </div>
+        )}
+
         {/* 3. MY BATCHES */}
         {currentSection === 'batches' && (
           <div className="space-y-6">
@@ -1368,17 +2284,32 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {/* 4. LIVE CLASSES */}
         {currentSection === 'live' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h3 className="text-xl font-black text-neutral-900 dark:text-white">
                   {t('লাইভ ক্লাস ও সেশন সূচী', 'Live Classes & Schedule')}
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  {t('সরাসরি লাইভ ক্লাসে অংশ নিন অথবা রেকর্ডিং দেখুন', 'Join active sessions, set reminders, or replay completed recordings')}
+                  {t('ভেরিফায়েড সেশনে যোগ দিন, সিঙ্কড রিমাইন্ডার সেট করুন বা রেকর্ডিং দেখুন', 'Verified room join, synced reminders & instant replay when published')}
                 </p>
               </div>
-              <div className="flex gap-1.5 text-xs">
-                {(['all', 'live', 'upcoming', 'completed'] as const).map(st => (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
+                  <Globe className="w-3.5 h-3.5 text-[#FF9933]" />
+                  <select
+                    value={studentTz}
+                    onChange={e => setStudentTz(e.target.value)}
+                    className="bg-transparent text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:outline-none"
+                    aria-label="Timezone selector"
+                  >
+                    {COMMON_TIMEZONES.map(tz => (
+                      <option key={tz.value} value={tz.value} className="bg-white dark:bg-neutral-900">
+                        {tz.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {(['all', 'live', 'upcoming', 'completed', 'cancelled'] as const).map(st => (
                   <button
                     key={st}
                     type="button"
@@ -1402,10 +2333,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             ) : (
               <div className="space-y-4">
                 {filteredLiveClasses.map(lc => {
-                  const meetHref = safeExternalUrl(lc.meetUrl);
                   const sessionAttendance = attendanceRecords.find(ar => ar.liveClassId === lc.id);
                   const myAttEntry = sessionAttendance?.entries.find(en => en.studentId === user?.id);
-                  const reminded = Boolean(liveReminders[lc.id]);
+                  const serverReminder = liveRemindersMap[lc.id];
+                  const reminded = serverReminder ? serverReminder.enabled : Boolean(lc.myReminderEnabled);
+                  const reminderLead = serverReminder?.leadMinutes || lc.myReminderLeadMinutes || 15;
+                  const eff = lc.effectiveStatus || lc.lifecycleStatus || lc.status;
+                  const batchName = batches.find(b => b.id === lc.batchId)?.name;
 
                   return (
                     <div
@@ -1414,11 +2348,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     >
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-bold uppercase text-[#FF9933]">{lc.status}</span>
+                          <span
+                            className={`font-bold uppercase ${
+                              eff === 'live'
+                                ? 'text-red-600 dark:text-red-400'
+                                : eff === 'cancelled'
+                                ? 'text-neutral-500'
+                                : eff === 'completed'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-[#FF9933]'
+                            }`}
+                          >
+                            {eff === 'live' ? '● LIVE' : eff}
+                          </span>
                           <span className="text-neutral-400">·</span>
                           <span className="font-semibold text-neutral-600 dark:text-neutral-300">
                             {t(lc.chapterBn || lc.chapter, lc.chapter)}
                           </span>
+                          {batchName && (
+                            <>
+                              <span className="text-neutral-400">·</span>
+                              <span className="text-neutral-500 dark:text-neutral-400">{batchName}</span>
+                            </>
+                          )}
                           {myAttEntry && (
                             <>
                               <span className="text-neutral-400">·</span>
@@ -1432,67 +2384,62 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           {t(lc.titleBn || lc.title, lc.title)}
                         </h4>
                         <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
-                          {lc.teacherName} · {new Date(lc.scheduledAt).toLocaleString()} · {lc.durationMinutes} min
+                          {lc.teacherName} · {formatDateTimeInTz(lc.scheduledStartTime || lc.scheduledAt, studentTz)} · {lc.durationMinutes} min
                         </p>
+                        {eff === 'cancelled' && lc.cancelledReason && (
+                          <p className="text-xs text-red-600 dark:text-red-400">
+                            {t('বাতিলের কারণ:', 'Cancelled:')} {lc.cancelledReason}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {(lc.status === 'upcoming' || lc.status === 'live') && (
-                          <button
-                            type="button"
-                            onClick={() => toggleLiveReminder(lc.id)}
-                            className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
-                              reminded
-                                ? 'bg-orange-50 dark:bg-orange-950/40 border-[#FF9933] text-[#FF9933]'
-                                : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
-                            }`}
-                          >
-                            {reminded ? t('রিমাইন্ডার অন', 'Reminder Set') : t('রিমাইন্ডার দিন', 'Remind Me')}
-                          </button>
+                        {eff !== 'completed' && eff !== 'cancelled' && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={reminderBusyId === lc.id}
+                              onClick={() => handleToggleLiveReminder(lc.id)}
+                              className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors flex items-center gap-1.5 ${
+                                reminded
+                                  ? 'bg-orange-50 dark:bg-orange-950/40 border-[#FF9933] text-[#FF9933]'
+                                  : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
+                              }`}
+                            >
+                              {reminded ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                              <span>{reminded ? `${t('রিমাইন্ডার', 'Reminder')} (${reminderLead}m)` : t('রিমাইন্ডার দিন', 'Remind Me')}</span>
+                            </button>
+                            {reminded && (
+                              <select
+                                value={reminderLead}
+                                onChange={e => handleToggleLiveReminder(lc.id, Number(e.target.value))}
+                                className="px-2 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-semibold text-neutral-800 dark:text-neutral-200"
+                                aria-label="Reminder lead time"
+                              >
+                                <option value={15}>15m</option>
+                                <option value={60}>1h</option>
+                                <option value={1440}>1d</option>
+                              </select>
+                            )}
+                          </div>
                         )}
 
-                        {lc.status === 'upcoming' || lc.status === 'live' ? (
-                          meetHref ? (
-                            <a
-                              href={meetHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-5 py-2.5 bg-[#FF9933] text-black font-bold text-xs rounded-xl hover:bg-[#ffaa55] flex items-center gap-1.5"
-                            >
-                              <Video className="w-4 h-4" />
-                              <span>{t('ক্লাসে যোগ দিন', 'Join Session')}</span>
-                            </a>
-                          ) : (
-                            <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 px-3 py-2 bg-neutral-100 dark:bg-neutral-800 rounded-xl">
-                              {t('লিংক শীঘ্রই যুক্ত হবে', 'Join link pending')}
-                            </span>
-                          )
-                        ) : lc.recordingAvailable || lc.recordingUrl || lc.recordingId ? (
+                        {eff !== 'completed' && eff !== 'cancelled' ? (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLiveDetail(lc)}
+                            className="px-4 py-2 bg-[#FF9933] text-black font-bold text-xs rounded-xl hover:bg-[#ffaa55] flex items-center gap-1.5"
+                          >
+                            <Video className="w-4 h-4" />
+                            <span>{lc.canJoinNow ? t('ভেরিফাইড জয়েন', 'Join Verified') : t('বিস্তারিত ও জয়েন', 'Details & Join')}</span>
+                          </button>
+                        ) : lc.recordingId || lc.recordingAvailable ? (
                           <button
                             type="button"
                             onClick={() => {
-                              const matched =
-                                recordedClasses.find(r => r.id === lc.recordingId) ||
-                                (lc.recordingUrl
-                                  ? ({
-                                      id: lc.recordingId || `rec-${lc.id}`,
-                                      programId: lc.programId,
-                                      courseId: lc.courseId,
-                                      title: lc.title,
-                                      titleBn: lc.titleBn || lc.title,
-                                      subject: lc.subject || 'Physics',
-                                      chapter: lc.chapter,
-                                      chapterBn: lc.chapterBn || lc.chapter,
-                                      durationMinutes: lc.durationMinutes,
-                                      videoUrl: lc.recordingUrl,
-                                      thumbnail: '',
-                                      views: 1,
-                                      notesAvailable: false,
-                                      summaryBn: lc.chapterBn || lc.chapter
-                                    } as RecordedClass)
-                                  : null);
+                              const matched = recordedClasses.find(r => r.id === lc.recordingId);
                               if (matched) setActiveVideo(matched);
-                              else showToast(t('রেকর্ডিং উপলব্ধ নয়।', 'Recording unavailable.'));
+                              else setSelectedLiveDetail(lc);
                             }}
                             className="px-4 py-2 bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-white font-bold text-xs rounded-xl hover:border-[#FF9933] border border-transparent flex items-center gap-1.5"
                           >
@@ -1500,9 +2447,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             <span>{t('রেকর্ডিং দেখুন', 'Watch Recording')}</span>
                           </button>
                         ) : (
-                          <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                            {t('রেকর্ডিং অপেক্ষমাণ', 'Recording pending')}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLiveDetail(lc)}
+                            className="px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold text-neutral-700 dark:text-neutral-300"
+                          >
+                            {t('বিস্তারিত', 'Details')}
+                          </button>
                         )}
                       </div>
                     </div>
@@ -1513,24 +2464,193 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
         )}
 
+        {/* 4B. ACADEMIC CALENDAR SECTION */}
+        {currentSection === 'calendar' && (
+          <div className="space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-black text-neutral-900 dark:text-white">
+                  {t('একাডেমিক ক্যালেন্ডার', 'Academic Calendar')}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  {t('লাইভ ক্লাস, মক টেস্ট ও অ্যাসাইনমেন্ট ডেডলাইনের সমন্বিত সময়সূচী', 'Unified timeline for Live Classes, Exams & Assignment Deadlines')}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={studentTz}
+                  onChange={e => setStudentTz(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold"
+                >
+                  {COMMON_TIMEZONES.map(tz => (
+                    <option key={tz.value} value={tz.value}>{tz.label}</option>
+                  ))}
+                </select>
+                {(['all', 'live_class', 'exam', 'assignment'] as const).map(tp => (
+                  <button
+                    key={tp}
+                    type="button"
+                    onClick={() => setCalendarTypeFilter(tp)}
+                    className={`px-3 py-1.5 rounded-xl font-bold capitalize ${
+                      calendarTypeFilter === tp
+                        ? 'bg-[#FF9933] text-black'
+                        : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {tp === 'all' ? t('সকল', 'All') : tp.replace('_', ' ')}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={loadCalendarEvents}
+                  className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800"
+                  title="Refresh Calendar"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {calendarError && (
+              <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between">
+                <span>{calendarError}</span>
+                <button type="button" onClick={loadCalendarEvents} className="font-bold underline">
+                  {t('পুনরায় চেষ্টা', 'Retry')}
+                </button>
+              </div>
+            )}
+
+            {loadingCalendar ? (
+              <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-8 text-center text-xs text-neutral-500">
+                {t('ক্যালেন্ডার লোড হচ্ছে...', 'Loading academic events...')}
+              </div>
+            ) : (() => {
+              const events = calendarEvents
+                .filter(ev => calendarTypeFilter === 'all' || ev.type === calendarTypeFilter)
+                .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
+
+              if (events.length === 0) {
+                return (
+                  <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-8 text-center text-xs text-neutral-500">
+                    {t('ক্যালেন্ডারে কোনো নির্ধারিত ইভেন্ট পাওয়া যায়নি।', 'No scheduled events in your enrolled courses right now.')}
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-3">
+                  {events.map(ev => (
+                    <div
+                      key={ev.id}
+                      className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-bold uppercase text-[#FF9933]">{ev.type.replace('_', ' ')}</span>
+                          <span className="text-neutral-400">·</span>
+                          <span className="uppercase font-semibold text-neutral-500">{ev.status}</span>
+                        </div>
+                        <h4 className="text-sm font-bold text-neutral-900 dark:text-white">
+                          {t(ev.titleBn || ev.title, ev.title)}
+                        </h4>
+                        <p className="text-xs font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+                          {formatDateTimeInTz(ev.startAt, studentTz)} {ev.teacherName ? `· ${ev.teacherName}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {ev.type === 'live_class' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const match = enrolledLiveClasses.find(l => l.id === ev.refId);
+                              setSelectedLiveDetail(match || {
+                                id: ev.refId,
+                                batchId: ev.batchId || '',
+                                title: ev.title,
+                                titleBn: ev.titleBn,
+                                teacherName: ev.teacherName || 'Faculty',
+                                subject: 'Physics',
+                                chapter: '',
+                                chapterBn: '',
+                                scheduledAt: ev.startAt,
+                                durationMinutes: 60,
+                                meetUrl: '',
+                                status: 'upcoming'
+                              });
+                            }}
+                            className="px-4 py-2 rounded-xl bg-[#FF9933] text-black font-bold text-xs"
+                          >
+                            {t('সেশন খুলুন', 'Open Session')}
+                          </button>
+                        )}
+                        {ev.type === 'exam' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const found = enrolledExams.find(ex => ex.id === ev.refId);
+                              if (found) setActiveExam(found);
+                              else setCurrentSection('exams');
+                            }}
+                            className="px-4 py-2 rounded-xl bg-neutral-900 dark:bg-neutral-800 text-white font-bold text-xs"
+                          >
+                            {t('পরীক্ষা দেখুন', 'Go to Exam')}
+                          </button>
+                        )}
+                        {ev.type === 'assignment' && (
+                          <button
+                            type="button"
+                            onClick={() => setCurrentSection('assignments')}
+                            className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-bold text-xs"
+                          >
+                            {t('টাস্ক খুলুন', 'Open Task')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
         {/* 5. RECORDED CLASSES */}
         {currentSection === 'recorded' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xl font-black text-neutral-900 dark:text-white">
-                  {t('রেকর্ডেড লেকচার লাইব্রেরি', 'Recorded Video Archive')}
-                </h3>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  {t('যেকোনো সময় রিজিউম ও বুকমার্ক করুন', 'Filter by course, resume saved timestamp, and bookmark videos')}
-                </p>
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xl font-black text-neutral-900 dark:text-white">
+                    {t('রেকর্ডেড লেকচার লাইব্রেরি', 'Recorded Video Archive')}
+                  </h3>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    {t('কোর্স, অধ্যায়, টপিক বা শিক্ষক অনুযায়ী খুঁজুন এবং নোটস ও প্লেলিস্টসহ দেখুন', 'Filter by course, batch, chapter, topic, teacher & track resume checkpoints')}
+                  </p>
+                </div>
+                <div className="flex gap-1.5 text-xs">
+                  {(['all', 'completed', 'bookmarked'] as const).map(vf => (
+                    <button
+                      key={vf}
+                      type="button"
+                      onClick={() => setRecViewFilter(vf)}
+                      className={`px-3 py-1.5 rounded-xl font-bold capitalize ${
+                        recViewFilter === vf
+                          ? 'bg-[#FF9933] text-black'
+                          : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+                      }`}
+                    >
+                      {vf === 'all' ? t('সকল', 'All') : vf === 'completed' ? t('সম্পন্ন', 'Completed') : t('বুকমার্ক', 'Bookmarked')}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                 <input
                   type="text"
                   value={recSearch}
                   onChange={e => setRecSearch(e.target.value)}
-                  placeholder={t('ভিডিও খুঁজুন...', 'Search videos...')}
+                  placeholder={t('শিরোনাম বা অধ্যায় খুঁজুন...', 'Search recordings...')}
                   className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white focus:outline-none focus:border-[#FF9933]"
                 />
                 <select
@@ -1543,6 +2663,50 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <option key={c.id} value={c.id}>{c.titleBn || c.title}</option>
                   ))}
                 </select>
+                <select
+                  value={recBatchFilter}
+                  onChange={e => setRecBatchFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white"
+                >
+                  <option value="all">{t('সকল ব্যাচ', 'All Batches')}</option>
+                  {enrolledBatches.map(b => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={recChapterFilter}
+                  onChange={e => setRecChapterFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white"
+                >
+                  <option value="all">{t('সকল অধ্যায়', 'All Chapters')}</option>
+                  {recChapters.map(ch => (
+                    <option key={ch} value={ch}>{ch}</option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <select
+                    value={recTopicFilter}
+                    onChange={e => setRecTopicFilter(e.target.value)}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white"
+                  >
+                    <option value="all">{t('সকল টপিক', 'All Topics')}</option>
+                    {recTopics.map(tp => (
+                      <option key={tp} value={tp}>{tp}</option>
+                    ))}
+                  </select>
+                  {recTeachers.length > 0 && (
+                    <select
+                      value={recTeacherFilter}
+                      onChange={e => setRecTeacherFilter(e.target.value)}
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white"
+                    >
+                      <option value="all">{t('সকল শিক্ষক', 'All Teachers')}</option>
+                      {recTeachers.map(tr => (
+                        <option key={tr} value={tr}>{tr}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1586,7 +2750,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                         <div className="p-4 space-y-2">
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-bold text-[#FF9933]">{t(rec.chapterBn || rec.chapter, rec.chapter)}</span>
+                            <span className="font-bold text-[#FF9933]">
+                              {t(rec.chapterBn || rec.chapter, rec.chapter)}
+                              {rec.topic ? ` · ${rec.topic}` : ''}
+                            </span>
                             <button
                               type="button"
                               onClick={() =>
@@ -1607,7 +2774,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           <h4 className="text-sm font-bold text-neutral-900 dark:text-white line-clamp-2">
                             {t(rec.titleBn || rec.title, rec.title)}
                           </h4>
-                          <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">{rec.summaryBn}</p>
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">
+                            {rec.teacherName ? `${rec.teacherName} · ` : ''}{rec.summaryBn}
+                          </p>
+                          <p className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
+                            {t('অডিও:', 'Audio:')} {(rec.audioLanguage || rec.videoLanguage || 'bn').toUpperCase()} ·{' '}
+                            {rec.subtitleLanguages && rec.subtitleLanguages.length > 0
+                              ? `${t('সাবটাইটেল:', 'Subtitles:')} ${rec.subtitleLanguages.join(', ').toUpperCase()}`
+                              : t('সাবটাইটেল নেই', 'No subtitles')}
+                          </p>
                         </div>
                       </div>
 
@@ -1708,10 +2883,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         <h4 className="text-sm font-bold text-neutral-900 dark:text-white">
                           {t(mat.titleBn || mat.title, mat.title)}
                         </h4>
-                        <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
                           <span>{mat.fileSize}</span>
                           <span>·</span>
                           <span>{mat.pages} {t('পৃষ্ঠা', 'pages')}</span>
+                          <span>·</span>
+                          <span>
+                            {t('ফাইল:', 'File:')} {(mat.fileLanguage || (mat.language === 'bn' ? 'bn' : 'en')).toUpperCase()}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            {t('বিবরণ:', 'Meta:')} {(mat.metadataLanguage || (mat.language === 'both' ? 'BN/EN' : mat.language || 'EN')).toUpperCase()}
+                          </span>
                           <span>·</span>
                           <span>{mat.downloadCount} {t('ডাউনলোড', 'downloads')}</span>
                         </div>
@@ -1779,7 +2962,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="space-y-4">
                 {enrolledAssignments.map(asg => {
                   const mySub = submissions.find(s => s.assignmentId === asg.id && s.studentId === user?.id);
-                  const isLate = !mySub && asg.deadline && new Date(asg.deadline).getTime() < Date.now() && asg.status !== 'closed';
+                  const deadlineMs = asg.deadline ? new Date(asg.deadline).getTime() : NaN;
+                  const isPastDeadline = !Number.isNaN(deadlineMs) && Date.now() > deadlineMs;
+                  const isLateUnstarted = (!mySub || mySub.status === 'draft') && isPastDeadline && asg.status !== 'closed';
+                  const canEditSubmission =
+                    asg.status !== 'closed' &&
+                    (!isPastDeadline || asg.lateSubmissionAllowed || asg.submissionRule === 'allow_late' || mySub?.status === 'draft') &&
+                    (mySub?.status !== 'graded' || asg.resubmissionRule === 'multiple' || mySub?.resubmissionRequested);
+                  const subFiles = mySub?.files && mySub.files.length > 0
+                    ? mySub.files
+                    : mySub?.fileUrl
+                    ? [{ name: mySub.fileName || 'Submitted File', url: mySub.fileUrl }]
+                    : [];
+
                   return (
                     <div
                       key={asg.id}
@@ -1791,9 +2986,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             className={
                               mySub?.status === 'graded'
                                 ? 'text-emerald-600 dark:text-emerald-400'
+                                : mySub?.status === 'resubmission_requested'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : mySub?.status === 'evaluating'
+                                ? 'text-purple-600 dark:text-purple-400'
                                 : mySub?.status === 'submitted'
                                 ? 'text-blue-600 dark:text-blue-400'
-                                : isLate
+                                : mySub?.status === 'draft'
+                                ? 'text-neutral-600 dark:text-neutral-300'
+                                : isLateUnstarted
                                 ? 'text-red-600 dark:text-red-400'
                                 : asg.status === 'closed'
                                 ? 'text-neutral-500 dark:text-neutral-400'
@@ -1801,24 +3002,43 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             }
                           >
                             {mySub?.status === 'graded'
-                              ? t(`মূল্যায়িত (${mySub.marksAwarded}/${asg.totalMarks})`, `Evaluated (${mySub.marksAwarded}/${asg.totalMarks})`)
+                              ? t(`✓ মূল্যায়িত (${mySub.marksAwarded ?? 0}/${asg.totalMarks})`, `✓ Evaluated (${mySub.marksAwarded ?? 0}/${asg.totalMarks})`)
+                              : mySub?.status === 'resubmission_requested'
+                              ? t('↻ পুনরায় জমা অনুরোধ', '↻ Resubmission Requested')
+                              : mySub?.status === 'evaluating'
+                              ? t('⏳ মূল্যায়নাধীন', '⏳ Under Teacher Review')
                               : mySub?.status === 'submitted'
-                              ? t('জমা দেওয়া হয়েছে', 'Submitted · Awaiting Review')
+                              ? t('✓ জমা দেওয়া হয়েছে', '✓ Submitted · Awaiting Review')
+                              : mySub?.status === 'draft'
+                              ? t('✎ খসড়া সংরক্ষিত', '✎ Draft Saved (Not Final Submitted)')
                               : asg.status === 'closed'
                               ? t('বন্ধ', 'Closed')
-                              : isLate
-                              ? t('সময় অতিক্রান্ত (Late)', 'Late / Past Due')
+                              : isLateUnstarted
+                              ? t('সময় অতিক্রান্ত (Late)', 'Past Due / Late')
                               : t('জমা বাকি (Pending)', 'Pending Submission')}
                           </span>
                           <span className="text-neutral-400">·</span>
                           <span className="text-neutral-600 dark:text-neutral-300">{asg.subject}</span>
+                          {asg.submissionType && (
+                            <>
+                              <span className="text-neutral-400">·</span>
+                              <span className="text-[11px] uppercase font-mono text-neutral-500">
+                                {asg.submissionType.replace('_', ' ')}
+                              </span>
+                            </>
+                          )}
+                          {mySub?.isLate && (
+                            <span className="px-2 py-0.5 rounded bg-red-500/10 text-red-600 dark:text-red-400 text-[10px]">
+                              Late{mySub.penaltyApplied ? ` (-${mySub.penaltyApplied})` : ''}
+                            </span>
+                          )}
                         </div>
 
                         <h4 className="text-base font-bold text-neutral-900 dark:text-white">
                           {t(asg.titleBn || asg.title, asg.title)}
                         </h4>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed max-w-xl">
-                          {t(asg.descriptionBn || asg.description, asg.description)}
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed max-w-2xl">
+                          {t(asg.instructionsBn || asg.instructions || asg.descriptionBn || asg.description, asg.instructions || asg.description)}
                         </p>
 
                         {asg.questions && asg.questions.length > 0 && (
@@ -1831,12 +3051,41 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           </ul>
                         )}
 
+                        {mySub?.status === 'resubmission_requested' && mySub.resubmissionNote && (
+                          <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 text-xs flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-bold text-amber-800 dark:text-amber-300">
+                                {t('শিক্ষকের পুনরায় জমার নির্দেশনা:', 'Resubmission Note:')}{' '}
+                              </span>
+                              <span className="text-neutral-700 dark:text-neutral-200">{mySub.resubmissionNote}</span>
+                            </div>
+                          </div>
+                        )}
+
                         {mySub?.status === 'graded' && mySub.feedback && (
                           <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs">
                             <span className="font-bold text-emerald-800 dark:text-emerald-300">
-                              {t('শিক্ষকের মন্তব্য:', 'Feedback:')}{' '}
+                              {t('শিক্ষকের মন্তব্য:', 'Teacher Feedback:')}{' '}
                             </span>
                             <span className="text-neutral-700 dark:text-neutral-200">{mySub.feedback}</span>
+                          </div>
+                        )}
+
+                        {subFiles.length > 0 && mySub && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {subFiles.map((f, idx) => (
+                              <button
+                                key={`${f.name}-${idx}`}
+                                type="button"
+                                onClick={() => handleDownloadOwnSubmissionFile(mySub.id, f.url, f.name)}
+                                className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:border-[#FF9933] border border-neutral-200 dark:border-neutral-700 text-[11px] font-semibold flex items-center gap-1.5 text-neutral-700 dark:text-neutral-200"
+                              >
+                                <Paperclip className="w-3 h-3 text-[#FF9933]" />
+                                <span className="truncate max-w-[180px]">{f.name}</span>
+                                <Download className="w-3 h-3 text-neutral-400" />
+                              </button>
+                            ))}
                           </div>
                         )}
 
@@ -1844,22 +3093,51 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           <span>{t('মান:', 'Total Marks:')} {asg.totalMarks}</span>
                           <span>·</span>
                           <span>{t('শেষ তারিখ:', 'Deadline:')} {asg.deadline}</span>
+                          {asg.lateSubmissionAllowed && (
+                            <>
+                              <span>·</span>
+                              <span>
+                                {t('বিলম্ব জরিমানা:', 'Late Penalty:')} {asg.latePenaltyPercent || 0}%
+                              </span>
+                            </>
+                          )}
+                          {mySub?.submissionCount ? (
+                            <>
+                              <span>·</span>
+                              <span>v{mySub.submissionCount}</span>
+                            </>
+                          ) : null}
                         </div>
                       </div>
 
-                      {asg.status !== 'closed' && (
+                      {canEditSubmission && (
                         <button
                           type="button"
                           onClick={() => {
                             setUploadModalAsg(asg);
-                            setUploadNote(mySub?.notes || '');
-                            setUploadFileName(mySub?.fileName || '');
-                            setUploadFileUrl(mySub?.fileUrl || '');
+                            setUploadNote(mySub?.responseText || mySub?.notes || '');
+                            const initialFiles =
+                              mySub?.files && mySub.files.length > 0
+                                ? mySub.files
+                                : mySub?.fileUrl
+                                ? [{ name: mySub.fileName || 'Submitted_File', url: mySub.fileUrl }]
+                                : [];
+                            setUploadFiles(initialFiles);
+                            setUploadFileName(initialFiles[0]?.name || '');
+                            setUploadFileUrl(initialFiles[0]?.url || '');
+                            setConfirmFinalSubmit(false);
+                            setUploadActionError(null);
                           }}
                           className="px-5 py-2.5 bg-neutral-900 dark:bg-[#FF9933] text-white dark:text-black font-bold text-xs rounded-xl hover:opacity-90 flex items-center gap-1.5 shrink-0"
                         >
                           <Upload className="w-4 h-4" />
-                          <span>{mySub ? t('পুনরায় জমা দিন', 'Update Submission') : t('সমাধান জমা দিন', 'Submit Work')}</span>
+                          <span>
+                            {mySub?.status === 'draft'
+                              ? t('খসড়া সম্পূর্ণ করুন', 'Continue Draft')
+                              : mySub
+                              ? t('পুনরায় জমা দিন', 'Update Submission')
+                              : t('সমাধান জমা দিন', 'Submit Work')}
+                          </span>
                         </button>
                       )}
                     </div>
@@ -1870,65 +3148,172 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             {uploadModalAsg && (
               <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-                <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-md w-full p-6 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4">
-                  <h3 className="text-base font-bold text-neutral-900 dark:text-white">
-                    {t('অ্যাসাইনমেন্ট জমা দিন', 'Submit Assignment Solution')}
-                  </h3>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    {t(uploadModalAsg.titleBn || uploadModalAsg.title, uploadModalAsg.title)}
-                  </p>
+                <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-lg w-full p-6 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold text-neutral-900 dark:text-white">
+                        {t('অ্যাসাইনমেন্ট জমা দিন', 'Submit Assignment Solution')}
+                      </h3>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                        {t(uploadModalAsg.titleBn || uploadModalAsg.title, uploadModalAsg.title)} · {uploadModalAsg.totalMarks} {t('নম্বর', 'marks')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setUploadModalAsg(null)}
+                      className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {uploadActionError && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{uploadActionError}</span>
+                    </div>
+                  )}
+
                   {uploadSuccess ? (
                     <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-center text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center justify-center gap-2">
                       <CheckCircle2 className="w-5 h-5" />
                       <span>{t('সফলভাবে জমা দেওয়া হয়েছে!', 'Submitted successfully!')}</span>
                     </div>
                   ) : (
-                    <form onSubmit={handleAssignmentSubmit} className="space-y-4">
-                      <label className="block border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-6 text-center space-y-2 hover:border-[#FF9933] cursor-pointer bg-neutral-50 dark:bg-neutral-800/50">
-                        <Upload className="w-8 h-8 text-neutral-400 mx-auto" />
-                        <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                          {uploadingAsgFile
-                            ? t('আপলোড হচ্ছে...', 'Uploading...')
-                            : uploadFileName
-                            ? `Selected: ${uploadFileName}`
-                            : t('পিডিএফ বা ছবি সিলেক্ট করো', 'Upload PDF or Image')}
-                        </p>
-                        <input
-                          type="file"
-                          accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-                          onChange={handleAssignmentFileSelect}
-                          className="hidden"
-                        />
-                      </label>
+                    <div className="space-y-4">
+                      {uploadModalAsg.submissionType !== 'text' && uploadModalAsg.submissionType !== 'online_response' && (
+                        <div className="space-y-2">
+                          <label className="block border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-5 text-center space-y-1.5 hover:border-[#FF9933] cursor-pointer bg-neutral-50 dark:bg-neutral-800/50">
+                            <Upload className="w-7 h-7 text-neutral-400 mx-auto" />
+                            <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                              {uploadingAsgFile
+                                ? t('সুরক্ষিত সার্ভারে আপলোড হচ্ছে...', 'Uploading securely...')
+                                : uploadModalAsg.submissionType === 'pdf'
+                                ? t('পিডিএফ (PDF) সিলেক্ট করো', 'Upload PDF Document')
+                                : uploadModalAsg.submissionType === 'image'
+                                ? t('ছবি (JPG/PNG) সিলেক্ট করো', 'Upload Solution Image(s)')
+                                : t('পিডিএফ বা ছবি সিলেক্ট করো', 'Upload PDF, Image or Multiple Files')}
+                            </p>
+                            <p className="text-[11px] text-neutral-500">
+                              Max {uploadModalAsg.maxFiles || 5} file(s) · Protected student upload
+                            </p>
+                            <input
+                              type="file"
+                              multiple={uploadModalAsg.submissionType === 'multiple_files' || uploadModalAsg.submissionType === 'mixed' || !uploadModalAsg.submissionType}
+                              accept={
+                                uploadModalAsg.submissionType === 'pdf'
+                                  ? '.pdf'
+                                  : uploadModalAsg.submissionType === 'image'
+                                  ? '.jpg,.jpeg,.png,.webp'
+                                  : '.pdf,.jpg,.jpeg,.png,.webp,.doc,.docx'
+                              }
+                              onChange={handleAssignmentFileSelect}
+                              className="hidden"
+                            />
+                          </label>
+
+                          {uploadFiles.length > 0 && (
+                            <div className="space-y-1.5">
+                              {uploadFiles.map((f, idx) => (
+                                <div
+                                  key={`${f.name}-${idx}`}
+                                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-xs"
+                                >
+                                  <span className="truncate font-medium text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                                    <Paperclip className="w-3.5 h-3.5 text-[#FF9933] shrink-0" />
+                                    <span className="truncate">{f.name}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = uploadFiles.filter((_, i) => i !== idx);
+                                      setUploadFiles(next);
+                                      setUploadFileUrl(next[0]?.url || '');
+                                      setUploadFileName(next[0]?.name || '');
+                                    }}
+                                    className="text-neutral-500 hover:text-red-500 p-1"
+                                    title="Remove file"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       <div>
                         <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
                           {t('উত্তর বা মন্তব্য:', 'Written Answer / Notes:')}
                         </label>
                         <textarea
-                          rows={3}
+                          rows={4}
                           value={uploadNote}
                           onChange={e => setUploadNote(e.target.value)}
-                          placeholder={t('উত্তর বা মন্তব্য লিখুন...', 'Enter written answers or teacher remarks...')}
+                          placeholder={t('উত্তর বা মন্তব্য লিখুন...', 'Enter your written answers, steps, or notes...')}
                           className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-xs focus:outline-none focus:border-[#FF9933]"
                         />
                       </div>
-                      <div className="flex justify-end gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setUploadModalAsg(null)}
-                          className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-200"
-                        >
-                          {t('বাতিল', 'Cancel')}
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={uploadingAsgFile}
-                          className="px-5 py-2 bg-[#FF9933] text-black font-bold text-xs rounded-xl hover:bg-[#ffaa55] disabled:opacity-50"
-                        >
-                          {t('জমা করো', 'Submit')}
-                        </button>
-                      </div>
-                    </form>
+
+                      {confirmFinalSubmit ? (
+                        <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-2.5 text-xs">
+                          <p className="font-bold text-amber-900 dark:text-amber-200">
+                            {t('চূড়ান্ত জমা নিশ্চিত করবেন?', 'Confirm Final Submission?')}
+                          </p>
+                          <p className="text-amber-800 dark:text-amber-300">
+                            {t(
+                              'জমা দেওয়ার পর শিক্ষক মূল্যায়নের জন্য ফাইল ও উত্তর প্রেরণ করা হবে।',
+                              'Once submitted, your work will be sent to your teacher for grading.'
+                            )}
+                          </p>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmFinalSubmit(false)}
+                              disabled={submittingAsg}
+                              className="px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold"
+                            >
+                              {t('ফিরে যান', 'Back')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submittingAsg || uploadingAsgFile}
+                              onClick={() => handleSaveOrSubmitAssignment(false)}
+                              className="px-4 py-2 rounded-xl bg-[#FF9933] text-black font-black disabled:opacity-50"
+                            >
+                              {submittingAsg ? '...' : t('নিশ্চিত জমা দিন', 'Confirm & Submit')}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap justify-end gap-2 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setUploadModalAsg(null)}
+                            className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-200"
+                          >
+                            {t('বাতিল', 'Cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadingAsgFile || submittingAsg}
+                            onClick={() => handleSaveOrSubmitAssignment(true)}
+                            className="px-4 py-2 rounded-xl border border-[#FF9933] text-[#FF9933] font-bold text-xs hover:bg-[#FF9933]/10 disabled:opacity-50"
+                          >
+                            {submittingAsg ? '...' : t('খসড়া রাখুন', 'Save Draft')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadingAsgFile || submittingAsg}
+                            onClick={() => setConfirmFinalSubmit(true)}
+                            className="px-5 py-2 bg-[#FF9933] text-black font-bold text-xs rounded-xl hover:bg-[#ffaa55] disabled:opacity-50"
+                          >
+                            {t('জমা দিন →', 'Final Submit →')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -1956,6 +3341,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="space-y-4">
                 {enrolledExams.map(ex => {
                   const attemptsForExam = examAttempts.filter(a => a.examId === ex.id);
+                  const maxAttempts = ex.maxAttempts && ex.maxAttempts > 0 ? ex.maxAttempts : null;
+                  const limitReached = maxAttempts !== null && attemptsForExam.length >= maxAttempts;
                   return (
                     <div
                       key={ex.id}
@@ -1966,11 +3353,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           <span className="text-emerald-600 dark:text-emerald-400 uppercase">{ex.status}</span>
                           <span className="text-neutral-400">·</span>
                           <span className="text-neutral-600 dark:text-neutral-300">{ex.subject} · {ex.classLevel}</span>
-                          {attemptsForExam.length > 0 && (
+                          {ex.resultPublicationMode === 'manual' && (
+                            <>
+                              <span className="text-neutral-400">·</span>
+                              <span className="text-neutral-500 text-[11px]">
+                                {t('শিক্ষকের মূল্যায়নের পর ফল', 'Manual Result Release')}
+                              </span>
+                            </>
+                          )}
+                          {(attemptsForExam.length > 0 || maxAttempts) && (
                             <>
                               <span className="text-neutral-400">·</span>
                               <span className="text-[#FF9933] tabular-nums">
-                                {attemptsForExam.length} {t('বার সম্পন্ন', 'attempt(s)')}
+                                {attemptsForExam.length}
+                                {maxAttempts ? `/${maxAttempts}` : ''} {t('বার সম্পন্ন', 'attempt(s)')}
                               </span>
                             </>
                           )}
@@ -1993,10 +3389,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                       <button
                         type="button"
+                        disabled={limitReached}
                         onClick={() => setActiveExam(ex)}
-                        className="px-6 py-3 bg-[#FF9933] text-black font-black text-xs rounded-xl hover:bg-[#ffaa55] shrink-0"
+                        className={`px-6 py-3 font-black text-xs rounded-xl shrink-0 ${
+                          limitReached
+                            ? 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                            : 'bg-[#FF9933] text-black hover:bg-[#ffaa55]'
+                        }`}
                       >
-                        {t('পরীক্ষা শুরু করো', 'Start Exam')}
+                        {limitReached
+                          ? t('সর্বোচ্চ প্রচেষ্টা শেষ', 'Max Attempts Reached')
+                          : attemptsForExam.length > 0
+                          ? t('পুনরায় পরীক্ষা দিন', 'Retake / Resume Exam')
+                          : t('পরীক্ষা শুরু করো', 'Start Exam')}
                       </button>
                     </div>
                   );
@@ -2009,13 +3414,33 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {/* 9. DEDICATED RESULTS & ANALYTICS SECTION */}
         {currentSection === 'results' && (
           <div className="space-y-6">
-            <div>
-              <h3 className="text-xl font-black text-neutral-900 dark:text-white">
-                {t('পরীক্ষার ফলাফল ও টপিক বিশ্লেষণ', 'Exam Results & Performance Analytics')}
-              </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                {t('সঠিক স্কোর, সময় ব্যয়, বিষয়ভিত্তিক দক্ষতা ও স্কোরের ধারা', 'Verified scores, time spent, topic mastery & progress chart')}
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-black text-neutral-900 dark:text-white">
+                  {t('পরীক্ষার ফলাফল ও টপিক বিশ্লেষণ', 'Exam Results & Performance Analytics')}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  {t('সঠিক স্কোর, সময় ব্যয়, বিষয়ভিত্তিক দক্ষতা ও স্কোরের ধারা', 'Verified scores, time spent, topic mastery & progress chart')}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  value={resultsSearch}
+                  onChange={e => setResultsSearch(e.target.value)}
+                  placeholder={t('পরীক্ষা খুঁজুন...', 'Search exam...')}
+                  className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white"
+                />
+                <select
+                  value={resultsRange}
+                  onChange={e => setResultsRange(e.target.value as typeof resultsRange)}
+                  className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white font-semibold"
+                >
+                  <option value="all">{t('সকল সময়', 'All Time')}</option>
+                  <option value="30d">{t('গত ৩০ দিন', 'Last 30 Days')}</option>
+                  <option value="7d">{t('গত ৭ দিন', 'Last 7 Days')}</option>
+                </select>
+              </div>
             </div>
 
             {examAttempts.length === 0 ? (
@@ -2043,13 +3468,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         <span>{t('স্কোরের ধারাবাহিকতা (%)', 'Score Progression (%)')}</span>
                       </span>
                       <span className="font-mono font-bold text-[#FF9933] tabular-nums">
-                        Avg {avgExamPercentage}%
+                        {avgExamPercentage !== null ? `Avg ${avgExamPercentage}%` : t('ফলাফল মুলতুবি', 'Pending Release')}
                       </span>
                     </div>
 
                     {sortedAttemptsChronological.length < 2 ? (
-                      <div className="h-36 flex items-center justify-center rounded-xl bg-neutral-50 dark:bg-neutral-800/50 text-xs text-neutral-500 dark:text-neutral-400">
-                        {t('ট্রেন্ড গ্রাফ দেখতে কমপক্ষে ২টি পরীক্ষা দিন।', 'Take at least 2 exams to plot progression trend.')}
+                      <div className="h-36 flex items-center justify-center rounded-xl bg-neutral-50 dark:bg-neutral-800/50 text-xs text-neutral-500 dark:text-neutral-400 px-4 text-center">
+                        {publishedAttempts.length === 0
+                          ? t('প্রকাশিত ফলাফল এখনো তৈরি হয়নি।', 'Your submitted attempt(s) are awaiting evaluation or publication.')
+                          : t('ট্রেন্ড গ্রাফ দেখতে কমপক্ষে ২টি প্রকাশিত পরীক্ষার ফল প্রয়োজন।', 'Complete at least 2 published exam results to plot your progression trend.')}
                       </div>
                     ) : (
                       <svg viewBox="0 0 360 120" className="w-full h-36 overflow-visible">
@@ -2092,7 +3519,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </h4>
                     {topicMasteryList.length === 0 ? (
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                        {t('কোনো টপিক ডেটা নেই।', 'No topic breakdown recorded.')}
+                        {t('কোনো প্রকাশিত টপিক ডেটা এখনো নেই।', 'No published topic breakdown available yet.')}
                       </p>
                     ) : (
                       <div className="space-y-2.5">
@@ -2118,30 +3545,227 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     {t('পূর্ববর্তী সকল পরীক্ষার ফলাফল', 'All Exam Attempts')}
                   </div>
                   <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                    {examAttempts.map(att => (
-                      <div key={att.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-neutral-900 dark:text-white">{att.examTitle}</span>
-                            <span className={`font-bold uppercase text-[10px] ${att.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                              {att.passed ? 'PASSED' : 'NEEDS IMPROVEMENT'}
-                            </span>
+                    {examAttempts
+                      .filter(att => {
+                        const q = resultsSearch.trim().toLowerCase();
+                        if (q && !att.examTitle.toLowerCase().includes(q)) return false;
+                        if (resultsRange !== 'all') {
+                          const days = resultsRange === '7d' ? 7 : 30;
+                          const cutoff = Date.now() - days * 86400000;
+                          if (new Date(att.submittedAt).getTime() < cutoff) return false;
+                        }
+                        return true;
+                      })
+                      .map(att => {
+                        const isPublished = !att.resultStatus || att.resultStatus === 'published';
+                        return (
+                          <div key={att.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-neutral-900 dark:text-white">{att.examTitle}</span>
+                                {isPublished ? (
+                                  <span className={`font-bold uppercase text-[10px] ${att.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                    {att.passed ? '✓ PASSED' : '✕ BELOW PASS'}
+                                  </span>
+                                ) : (
+                                  <span className="font-bold uppercase text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                                    ⏳ {t('মূল্যায়নাধীন / অপ্রকাশিত', 'Pending Evaluation / Publication')}
+                                  </span>
+                                )}
+                                {att.attemptNumber ? (
+                                  <span className="text-[10px] font-mono text-neutral-500">#{att.attemptNumber}</span>
+                                ) : null}
+                                {att.resultRevisions && att.resultRevisions.length > 0 && (
+                                  <span className="text-[10px] font-bold text-sky-600 dark:text-sky-400">
+                                    · Revised ({att.resultRevisions.length})
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
+                                {new Date(att.submittedAt).toLocaleString()} · Time: {formatDurationSeconds(att.timeTakenSeconds)}
+                                {isPublished ? ` · ✓${att.correctCount} ✕${att.incorrectCount} —${att.unattemptedCount}` : ''}
+                              </p>
+                            </div>
+
+                            {isPublished ? (
+                              <div className="flex items-center gap-3 shrink-0">
+                                <div className="sm:text-right font-mono tabular-nums">
+                                  <span className="text-base font-black text-neutral-900 dark:text-white">
+                                    {att.score}/{att.totalMarks}
+                                  </span>
+                                  <p className="text-[11px] font-bold text-[#FF9933]">{att.percentage}%</p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedResultAttempt(att)}
+                                  className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 font-bold text-[11px] hover:border-[#FF9933] flex items-center gap-1"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-[#FF9933]" />
+                                  <span>{t('বিশ্লেষণ', 'Review')}</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-semibold">
+                                {t('শিক্ষক/অ্যাডমিন ফল প্রকাশ করলে দেখা যাবে', 'Will unlock once results are published')}
+                              </div>
+                            )}
                           </div>
-                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
-                            {new Date(att.submittedAt).toLocaleString()} · Time: {formatDurationSeconds(att.timeTakenSeconds)} ·
-                            ✓{att.correctCount} ✕{att.incorrectCount} —{att.unattemptedCount}
-                          </p>
-                        </div>
-                        <div className="sm:text-right font-mono tabular-nums">
-                          <span className="text-base font-black text-neutral-900 dark:text-white">
-                            {att.score}/{att.totalMarks}
-                          </span>
-                          <p className="text-[11px] font-bold text-[#FF9933]">{att.percentage}%</p>
-                        </div>
-                      </div>
-                    ))}
+                        );
+                      })}
                   </div>
                 </div>
+
+                {/* Published Result Solution & Feedback Review Modal */}
+                {selectedResultAttempt && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+                    <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-3xl w-full max-h-[88vh] overflow-y-auto p-6 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4">
+                      <div className="flex items-start justify-between gap-3 border-b border-neutral-100 dark:border-neutral-800 pb-3">
+                        <div>
+                          <h4 className="text-base font-black text-neutral-900 dark:text-white">
+                            {selectedResultAttempt.examTitle}
+                          </h4>
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums mt-0.5">
+                            {selectedResultAttempt.score}/{selectedResultAttempt.totalMarks} ({selectedResultAttempt.percentage}%) ·{' '}
+                            {selectedResultAttempt.passed ? 'PASSED' : 'BELOW PASS'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedResultAttempt(null)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Result Summary Metrics + Avg Time / Question */}
+                      {(() => {
+                        const qTotal =
+                          selectedResultAttempt.questionSnapshots?.length ||
+                          selectedResultAttempt.correctCount +
+                            selectedResultAttempt.incorrectCount +
+                            selectedResultAttempt.unattemptedCount;
+                        const avgSecPerQ =
+                          qTotal > 0 && selectedResultAttempt.timeTakenSeconds > 0
+                            ? Math.round(selectedResultAttempt.timeTakenSeconds / qTotal)
+                            : null;
+                        return (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700">
+                              <span className="text-[10px] text-neutral-500 block">{t('সঠিক / ভুল / বাদ', 'Correct / Wrong / Skipped')}</span>
+                              <span className="font-mono font-bold text-neutral-900 dark:text-white tabular-nums">
+                                ✓{selectedResultAttempt.correctCount} · ✕{selectedResultAttempt.incorrectCount} · —{selectedResultAttempt.unattemptedCount}
+                              </span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700">
+                              <span className="text-[10px] text-neutral-500 block">{t('মোট সময়', 'Time Taken')}</span>
+                              <span className="font-mono font-bold text-neutral-900 dark:text-white tabular-nums">
+                                {formatDurationSeconds(selectedResultAttempt.timeTakenSeconds)}
+                              </span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700">
+                              <span className="text-[10px] text-neutral-500 block">{t('প্রশ্নপ্রতি গড় সময়', 'Avg Time / Question')}</span>
+                              <span className="font-mono font-bold text-[#FF9933] tabular-nums">
+                                {avgSecPerQ !== null ? `${avgSecPerQ}s` : '—'}
+                              </span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700">
+                              <span className="text-[10px] text-neutral-500 block">{t('সংশোধন ইতিহাস', 'Result Revisions')}</span>
+                              <span className="font-mono font-bold text-neutral-900 dark:text-white tabular-nums">
+                                {selectedResultAttempt.resultRevisions?.length || 0}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {/* Topic Breakdown */}
+                      {selectedResultAttempt.topicPerformance && selectedResultAttempt.topicPerformance.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {selectedResultAttempt.topicPerformance.map(tp => {
+                            const pct = tp.total > 0 ? Math.max(0, Math.min(100, Math.round((tp.score / tp.total) * 100))) : 0;
+                            return (
+                              <span
+                                key={tp.topic}
+                                className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-[11px] font-semibold tabular-nums"
+                              >
+                                {tp.topic}: <strong className="text-[#FF9933]">{pct}%</strong> ({tp.score}/{tp.total})
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {selectedResultAttempt.questionSnapshots && selectedResultAttempt.questionSnapshots.length > 0 ? (
+                        <div className="space-y-3">
+                          {selectedResultAttempt.questionSnapshots.map((q, qi) => {
+                            const given = selectedResultAttempt.answers?.[q.id];
+                            const mGrade = selectedResultAttempt.manualGrades?.[q.id];
+                            const correctOpt = q.options?.find(o => o.id === q.correctOptionId);
+                            const isUnattempted = given === undefined || given === '' || (Array.isArray(given) && given.length === 0);
+                            const givenStr = Array.isArray(given)
+                              ? given.join(', ')
+                              : !isUnattempted
+                              ? String(q.options?.find(o => o.id === String(given))?.text || given)
+                              : t('উত্তর দেওয়া হয়নি', 'Not answered');
+                            return (
+                              <div
+                                key={q.id}
+                                className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 space-y-2 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-[#FF9933]">
+                                    Q{qi + 1} · {q.topic} ({q.marks}m)
+                                  </span>
+                                  {mGrade ? (
+                                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                      Awarded: {mGrade.marksAwarded}/{q.marks}
+                                    </span>
+                                  ) : isUnattempted ? (
+                                    <span className="font-mono text-[11px] text-neutral-500">Skipped</span>
+                                  ) : null}
+                                </div>
+                                <p className="font-semibold text-neutral-900 dark:text-white">
+                                  {t(q.questionTextBn || q.questionText, q.questionText)}
+                                </p>
+                                <p className="text-neutral-600 dark:text-neutral-300">
+                                  <strong>{t('আপনার উত্তর:', 'Your Answer:')}</strong> {givenStr}
+                                </p>
+                                {q.type !== 'short_answer' && (
+                                  <p className="text-emerald-700 dark:text-emerald-300">
+                                    <strong>{t('সঠিক উত্তর:', 'Correct Answer:')}</strong>{' '}
+                                    {correctOpt
+                                      ? t(correctOpt.textBn || correctOpt.text, correctOpt.text)
+                                      : q.numericalAnswer !== undefined
+                                      ? String(q.numericalAnswer)
+                                      : q.trueFalseAnswer !== undefined
+                                      ? String(q.trueFalseAnswer)
+                                      : q.correctOptionIds?.join(', ') || '—'}
+                                  </p>
+                                )}
+                                {mGrade?.feedback && (
+                                  <p className="text-purple-700 dark:text-purple-300 bg-purple-500/10 p-2 rounded-lg">
+                                    <strong>{t('শিক্ষকের মন্তব্য:', 'Evaluator Note:')}</strong> {mGrade.feedback}
+                                  </p>
+                                )}
+                                {(q.explanationEn || q.explanationBn) && (
+                                  <p className="text-neutral-600 dark:text-neutral-400 bg-white dark:bg-neutral-900 p-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800">
+                                    <strong>{t('ব্যাখ্যা:', 'Explanation:')}</strong>{' '}
+                                    {t(q.explanationBn || q.explanationEn, q.explanationEn)}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          {t('এই পরীক্ষার সমাধান বা প্রশ্ন স্ন্যাপশট এখনো প্রকাশিত নয়।', 'Question solutions are hidden or not snapshot-recorded for this attempt.')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -2260,26 +3884,48 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 {t('সূত্র সন্ধান, একক রূপান্তর ও গাণিতিক সমীকরণের সমাধান', 'Interactive formulas, unit conversion, and equation solvers')}
               </p>
             </div>
-            <PhysicsTools />
+            <PhysicsTools
+              onOpenCourse={(courseId, lessonId) => setActiveCourseView({ courseId, lessonId })}
+              onPracticeTopic={() => setCurrentSection('qbank')}
+              onOpenExam={examId => {
+                const found = exams.find(e => e.id === examId);
+                if (found) setActiveExam(found);
+                else setCurrentSection('exams');
+              }}
+            />
           </div>
         )}
 
         {/* 13. DEDICATED NOTIFICATIONS CENTER */}
         {currentSection === 'notifications' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 className="text-xl font-black text-neutral-900 dark:text-white">
-                  {t('নোটিফিকেশন ও ঘোষণা কেন্দ্র', 'Notifications Center')}
+                  {t('নোটিফিকেশন ও ঘোষণা কেন্দ্র', 'Notifications & Announcements Center')}
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  {t('ওয়েব ও মোবাইল অ্যাপে পঠিত অবস্থা তাৎক্ষণিকভাবে সিঙ্ক হয়', 'Synced read/unread state across Student Website & Mobile App')}
+                  {t('ওয়েব ও মোবাইল অ্যাপে পঠিত অবস্থা তাৎক্ষণিকভাবে সিঙ্ক হয়', 'Categorized alerts synced in real time across Student Website & Mobile App')}
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button
                   type="button"
-                  onClick={() => setNotifOnlyUnread(v => !v)}
+                  onClick={() => setShowNotifPrefs(v => !v)}
+                  className={`px-3 py-1.5 rounded-xl border font-bold ${
+                    showNotifPrefs
+                      ? 'bg-[#111111] dark:bg-white text-white dark:text-black border-neutral-900 dark:border-white'
+                      : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
+                  }`}
+                >
+                  {showNotifPrefs ? t('তালিকায় ফিরে যান', 'Back to Inbox') : t('পছন্দ ও ডিভাইস সেটিংস', 'Preferences & Devices')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOnlyUnread(v => !v);
+                    setNotifPage(1);
+                  }}
                   className={`px-3 py-1.5 rounded-xl border font-bold ${
                     notifOnlyUnread
                       ? 'bg-[#FF9933] text-black border-[#FF9933]'
@@ -2291,7 +3937,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 {unreadNotifCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleMarkNotificationRead({ all: true })}
+                    onClick={() => handleMarkNotificationRead({ all: true, read: true })}
                     className="px-3 py-1.5 rounded-xl bg-neutral-900 dark:bg-neutral-800 text-white font-bold flex items-center gap-1"
                   >
                     <Check className="w-3.5 h-3.5 text-[#FF9933]" />
@@ -2301,102 +3947,234 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
-            {(() => {
-              const list = notifOnlyUnread ? effectiveNotifications.filter(n => !n.read) : effectiveNotifications;
-              if (list.length === 0) {
-                return (
-                  <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                    {t('কোনো নোটিফিকেশন নেই।', 'No notifications to display.')}
+            {showNotifPrefs ? (
+              <NotificationPreferencesPanel platform="web" onToast={showToast} />
+            ) : (
+              <>
+                {/* Category Filter Tabs & Search */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {[
+                      { id: 'all', label: t('সকল', 'All') },
+                      { id: 'academic', label: t('একাডেমিক', 'Academic') },
+                      { id: 'live_class', label: t('লাইভ ক্লাস', 'Live Classes') },
+                      { id: 'enrollment', label: t('ব্যাচ ও এনরোলমেন্ট', 'Enrollments') },
+                      { id: 'commerce', label: t('পেমেন্ট ও ইনভয়েস', 'Payments') },
+                      { id: 'administrative', label: t('ঘোষণা', 'Announcements') }
+                    ].map(cat => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setNotifCategoryFilter(cat.id);
+                          setNotifPage(1);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl border font-bold ${
+                          notifCategoryFilter === cat.id
+                            ? 'bg-[#FF9933] text-black border-[#FF9933]'
+                            : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
                   </div>
-                );
-              }
-              return (
-                <div className="space-y-3">
-                  {list.map(n => (
-                    <div
-                      key={n.id}
-                      onClick={() => {
-                        if (!n.read) handleMarkNotificationRead({ notificationId: n.id });
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={notifSearch}
+                      onChange={e => {
+                        setNotifSearch(e.target.value);
+                        setNotifPage(1);
                       }}
-                      className={`p-4 rounded-2xl border transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        n.read
-                          ? 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'
-                          : 'bg-orange-50/50 dark:bg-orange-950/20 border-[#FF9933]/50'
-                      }`}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 text-[11px] font-bold">
-                          <span className="uppercase text-[#FF9933]">{n.type}</span>
-                          {!n.read && (
-                            <span className="text-emerald-600 dark:text-emerald-400">· {t('নতুন', 'New')}</span>
-                          )}
-                          <span className="text-neutral-400 font-mono">{new Date(n.createdAt).toLocaleString()}</span>
-                        </div>
-                        <h4 className="text-sm font-bold text-neutral-900 dark:text-white">
-                          {t(n.titleBn || n.title, n.title)}
-                        </h4>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-300">
-                          {t(n.messageBn || n.message, n.message)}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {n.type === 'live' && (
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation();
-                              setCurrentSection('live');
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black text-xs font-bold"
-                          >
-                            {t('লাইভ দেখুন', 'View Live')}
-                          </button>
-                        )}
-                        {n.type === 'exam' && (
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation();
-                              setCurrentSection('exams');
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black text-xs font-bold"
-                          >
-                            {t('পরীক্ষা দেখুন', 'View Exam')}
-                          </button>
-                        )}
-                        {n.type === 'material' && (
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation();
-                              setCurrentSection('materials');
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black text-xs font-bold"
-                          >
-                            {t('নোটস দেখুন', 'Open Materials')}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                      placeholder={t('নোটিফিকেশন খুঁজুন...', 'Search notifications...')}
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs"
+                    />
+                  </div>
                 </div>
-              );
-            })()}
+
+                {(() => {
+                  const q = notifSearch.trim().toLowerCase();
+                  const filtered = effectiveNotifications.filter(n => {
+                    if (notifOnlyUnread && n.read) return false;
+                    const resolvedCat =
+                      n.category ||
+                      (n.type === 'live' || n.type === 'live_class'
+                        ? 'live_class'
+                        : n.type === 'payment'
+                        ? 'commerce'
+                        : n.type === 'enrollment'
+                        ? 'enrollment'
+                        : n.type === 'announcement'
+                        ? 'administrative'
+                        : 'academic');
+                    if (notifCategoryFilter !== 'all' && resolvedCat !== notifCategoryFilter) return false;
+                    if (!q) return true;
+                    return (
+                      (n.title || '').toLowerCase().includes(q) ||
+                      (n.titleBn || '').toLowerCase().includes(q) ||
+                      (n.message || '').toLowerCase().includes(q) ||
+                      (n.messageBn || '').toLowerCase().includes(q)
+                    );
+                  });
+
+                  const pageSize = 12;
+                  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+                  const safePage = Math.min(notifPage, totalPages);
+                  const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                        {t('নির্বাচিত ফিল্টারে কোনো নোটিফিকেশন নেই।', 'No notifications match your current filter.')}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-3">
+                      {paged.map(n => (
+                        <div
+                          key={n.id}
+                          className={`p-4 rounded-2xl border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            n.isEmergency
+                              ? 'bg-red-50/60 dark:bg-red-950/20 border-red-400/60'
+                              : n.read
+                              ? 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'
+                              : 'bg-orange-50/50 dark:bg-orange-950/20 border-[#FF9933]/50'
+                          }`}
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                              <span className="uppercase text-[#FF9933]">{n.category || n.type}</span>
+                              {n.isEmergency && (
+                                <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] uppercase">
+                                  Emergency
+                                </span>
+                              )}
+                              {!n.read && (
+                                <span className="text-emerald-600 dark:text-emerald-400">· {t('নতুন', 'Unread')}</span>
+                              )}
+                              <span className="text-neutral-400 font-mono">
+                                {formatDateTimeInTz(n.publishedAt || n.createdAt, studentTz)}
+                              </span>
+                            </div>
+                            <h4 className="text-sm font-bold text-neutral-900 dark:text-white">
+                              {t(n.titleBn || n.title, n.title)}
+                            </h4>
+                            <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                              {t(n.messageBn || n.message, n.message)}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenNotificationDeepLink(n)}
+                              className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black font-bold"
+                            >
+                              {t('খুলুন', 'Open')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMarkNotificationRead({ notificationId: n.id, read: !n.read })}
+                              className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 font-bold text-neutral-700 dark:text-neutral-200"
+                            >
+                              {n.read ? t('অপঠিত করুন', 'Mark Unread') : t('পঠিত', 'Mark Read')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDismissNotification(n.id)}
+                              className="px-2.5 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-800 text-neutral-500 font-bold"
+                              title="Dismiss"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+
+                      {totalPages > 1 && (
+                        <div className="flex items-center justify-between pt-2 text-xs">
+                          <span className="text-neutral-500">
+                            Page {safePage} / {totalPages} ({filtered.length} total)
+                          </span>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={safePage <= 1}
+                              onClick={() => setNotifPage(p => Math.max(1, p - 1))}
+                              className="px-3 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 disabled:opacity-40 font-bold"
+                            >
+                              Prev
+                            </button>
+                            <button
+                              type="button"
+                              disabled={safePage >= totalPages}
+                              onClick={() => setNotifPage(p => Math.min(totalPages, p + 1))}
+                              className="px-3 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 disabled:opacity-40 font-bold"
+                            >
+                              Next
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </>
+            )}
           </div>
         )}
 
-        {/* 14. PAYMENTS & INVOICES */}
+        {/* 14. PAYMENTS, PURCHASES & OFFICIAL INVOICES */}
         {currentSection === 'payments' && (
           <div className="space-y-6">
             <div>
               <h3 className="text-xl font-black text-neutral-900 dark:text-white">
-                {t('পেমেন্ট হিস্ট্রি ও রসিদ', 'Transaction History & Receipts')}
+                {t('আমার ক্রয়, এনরোলমেন্ট ও ইনভয়েস', 'My Purchases, Enrollments & Official Receipts')}
               </h3>
               <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                {t('তোমার সমস্ত কোর্স ফি ও লেনদেনের বিবরণ', 'View verified order records & printable fee receipts')}
+                {t('অর্ডার স্ট্যাটাস, পেন্ডিং পেমেন্ট পুনরায় চেষ্টা, রিফান্ড এবং অফিসিয়াল ইনভয়েস দেখুন', 'Track order & payment status, retry or cancel pending orders, view refunds & official invoices')}
               </p>
             </div>
+
+            {/* Enrollment Status Overview */}
+            {studentEnrollments.length > 0 && (
+              <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-neutral-800 dark:text-neutral-200">
+                  {t('সক্রিয় ও পেন্ডিং এনরোলমেন্টসমূহ', 'Enrollment Access Records')}
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {studentEnrollments.map(enr => {
+                    const matchedCourse = courses.find(c => c.id === enr.courseId);
+                    const badgeColor =
+                      enr.status === 'active' || enr.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : enr.status === 'pending'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                        : 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300';
+                    return (
+                      <div key={enr.id} className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 text-xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-neutral-900 dark:text-white truncate">
+                            {matchedCourse ? t(matchedCourse.titleBn || matchedCourse.title, matchedCourse.title) : enr.courseId}
+                          </p>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {enr.batchName ? `${enr.batchName} · ` : ''}{enr.source || 'paid'} · {enr.enrolledAt.split('T')[0]}
+                            {enr.expiresAt ? ` → Exp ${enr.expiresAt.split('T')[0]}` : ''}
+                          </p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase shrink-0 ${badgeColor}`}>
+                          {enr.status}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
               <h4 className="text-xs font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
@@ -2423,50 +4201,130 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
-              <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 font-bold text-xs text-neutral-900 dark:text-white">
-                {t('সাম্প্রতিক অর্ডার', 'Recent Orders')}
+              <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 font-bold text-xs text-neutral-900 dark:text-white flex items-center justify-between">
+                <span>{t('আমার অর্ডার ও পেমেন্ট লেজার', 'My Purchases & Orders')}</span>
+                <span className="font-mono text-neutral-500">{orders.length} orders</span>
               </div>
               {orders.length === 0 ? (
                 <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                  {t('কোনো পেমেন্ট অর্ডার নেই।', 'No payment records found.')}
+                  {t('কোনো পেমেন্ট অর্ডার নেই।', 'No purchase records found.')}
                 </div>
               ) : (
                 <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                  {orders.map(ord => (
-                    <div key={ord.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-neutral-900 dark:text-white">{ord.courseTitle}</span>
-                          <span className="text-emerald-600 dark:text-emerald-400 font-bold uppercase text-[10px]">
-                            {ord.status}
-                          </span>
-                        </div>
-                        <p className="text-neutral-500 dark:text-neutral-400 font-mono text-[11px]">
-                          Txn ID: {ord.transactionId} · {ord.paymentMethod} · {ord.createdAt.split('T')[0]}
-                        </p>
-                      </div>
+                  {orders.map(ord => {
+                    const isUnpaidPending = ['pending', 'initiated', 'failed'].includes(ord.status);
+                    const statusStyle =
+                      ord.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : ord.status === 'refunded' || ord.status === 'partially_refunded'
+                        ? 'bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300'
+                        : ord.status === 'cancelled' || ord.status === 'expired' || ord.status === 'failed'
+                        ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300';
 
-                      <div className="flex items-center gap-4">
-                        <div className="text-right font-mono tabular-nums">
-                          <span className="text-base font-black text-neutral-900 dark:text-white">₹{ord.amount}</span>
-                          {ord.discountAmount > 0 && (
-                            <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">Saved ₹{ord.discountAmount}</p>
+                    return (
+                      <div key={ord.id} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-neutral-900 dark:text-white">{ord.courseTitle}</span>
+                            {ord.batchName && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300">
+                                {ord.batchName}
+                              </span>
+                            )}
+                            <span className={`px-2 py-0.5 rounded font-black uppercase text-[10px] ${statusStyle}`}>
+                              {ord.status}
+                            </span>
+                            {ord.paymentStatus && ord.paymentStatus !== ord.status && (
+                              <span className="text-[10px] font-mono text-neutral-500 uppercase">
+                                pay: {ord.paymentStatus}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-neutral-500 dark:text-neutral-400 font-mono text-[11px]">
+                            Inv: {ord.invoiceNumber} · Ref: {ord.transactionId} · {ord.paymentMethod} · {ord.createdAt.split('T')[0]}
+                          </p>
+                          {(ord.refundedAmount ?? 0) > 0 && (
+                            <p className="text-[11px] font-bold text-purple-600 dark:text-purple-400 tabular-nums">
+                              {t(`রিফান্ড হয়েছে: ₹${ord.refundedAmount}`, `Refunded: ₹${ord.refundedAmount}`)}
+                            </p>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setReceiptOrder(ord)}
-                          className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 text-xs font-bold hover:border-[#FF9933] flex items-center gap-1"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>{t('রসিদ', 'Receipt')}</span>
-                        </button>
+
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          <div className="text-right font-mono tabular-nums mr-1">
+                            <span className="text-base font-black text-neutral-900 dark:text-white">₹{ord.amount}</span>
+                            {ord.discountAmount > 0 && (
+                              <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">Saved ₹{ord.discountAmount}</p>
+                            )}
+                            {(ord.taxAmount ?? 0) > 0 && (
+                              <p className="text-[10px] text-neutral-500">Tax ₹{ord.taxAmount}</p>
+                            )}
+                          </div>
+
+                          {isUnpaidPending && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={orderActionBusyId === ord.id}
+                                onClick={() => handleRetryOrder(ord.id)}
+                                className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black text-xs font-extrabold hover:bg-[#ffaa55] disabled:opacity-50"
+                              >
+                                {t('পুনরায় চেষ্টা', 'Retry')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={orderActionBusyId === ord.id}
+                                onClick={() => setConfirmCancelOrder(ord)}
+                                className="px-3 py-1.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-bold"
+                              >
+                                {t('বাতিল', 'Cancel')}
+                              </button>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenInvoiceForOrder(ord)}
+                            className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 text-xs font-bold hover:border-[#FF9933] flex items-center gap-1"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{t('ইনভয়েস', 'Invoice')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Refund Records Section */}
+            {studentRefunds.length > 0 && (
+              <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+                <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 font-bold text-xs text-neutral-900 dark:text-white">
+                  {t('রিফান্ড ইতিহাস', 'Refund Ledger')}
+                </div>
+                <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {studentRefunds.map(rf => (
+                    <div key={rf.id} className="p-4 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-bold text-neutral-900 dark:text-white">
+                          {rf.refundType === 'partial' ? t('আংশিক রিফান্ড', 'Partial Refund') : t('সম্পূর্ণ রিফান্ড', 'Full Refund')} · {rf.reason}
+                        </p>
+                        <p className="text-[11px] font-mono text-neutral-500">
+                          {rf.id} · Policy: {rf.accessPolicyApplied} · {rf.createdAt.split('T')[0]}
+                        </p>
+                      </div>
+                      <div className="text-right font-mono tabular-nums">
+                        <span className="font-black text-purple-600 dark:text-purple-400">₹{rf.amount}</span>
+                        <p className="text-[10px] uppercase text-neutral-500">{rf.status}</p>
                       </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2725,6 +4583,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </select>
                   </div>
                 )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                    {t('পছন্দের প্ল্যাটফর্ম ভাষা (ওয়েব ও মোবাইল সিঙ্ক)', 'Preferred Account Language (Synced Web & Mobile)')}
+                  </label>
+                  <select
+                    value={lang}
+                    onChange={e => {
+                      setLanguage(e.target.value, 'web');
+                      showToast(t('ভাষার পছন্দ সংরক্ষিত ও সিঙ্ক হয়েছে।', 'Language preference saved across Web & Mobile.'));
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-[#FF9933]"
+                  >
+                    {languages.filter(l => l.active).map(l => (
+                      <option key={l.code} value={l.code}>
+                        {l.nativeName} ({l.name})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex justify-end">
@@ -2760,6 +4638,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Notification Preferences & Registered Devices */}
+            <NotificationPreferencesPanel platform="web" onToast={showToast} />
 
             {/* Password Security */}
             <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-6 space-y-4">
@@ -2928,12 +4809,47 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )}
       </main>
 
+      {/* Live Class Detail & Verified Room Modal */}
+      {selectedLiveDetail && (
+        <LiveClassDetailModal
+          liveClassId={selectedLiveDetail.id}
+          initialClass={selectedLiveDetail}
+          batches={batches}
+          courses={courses}
+          timezone={studentTz}
+          onClose={() => setSelectedLiveDetail(null)}
+          onWatchRecording={(recId, fallbackUrl) => {
+            setSelectedLiveDetail(null);
+            const matched = recordedClasses.find(r => r.id === recId) || ({
+              id: recId,
+              title: selectedLiveDetail.title,
+              titleBn: selectedLiveDetail.titleBn || selectedLiveDetail.title,
+              subject: selectedLiveDetail.subject || 'Physics',
+              chapter: selectedLiveDetail.chapter,
+              chapterBn: selectedLiveDetail.chapterBn || selectedLiveDetail.chapter,
+              durationMinutes: selectedLiveDetail.durationMinutes,
+              videoUrl: fallbackUrl || '',
+              thumbnail: '',
+              views: 1,
+              notesAvailable: false,
+              summaryBn: selectedLiveDetail.chapterBn || selectedLiveDetail.chapter,
+              courseId: selectedLiveDetail.courseId,
+              batchId: selectedLiveDetail.batchId
+            } as RecordedClass);
+            setActiveVideo(matched);
+          }}
+          onUpdated={refreshStudentMetrics}
+        />
+      )}
+
       {/* Video Player Modal */}
       {activeVideo && (
         <VideoPlayerModal
           recordedClass={activeVideo}
           initialPositionSeconds={progress?.videoPositions?.[activeVideo.id] || 0}
           platform="web"
+          playlist={filteredRecordings.length > 0 ? filteredRecordings : enrolledRecordings}
+          onSelectRecording={rec => setActiveVideo(rec)}
           onClose={() => {
             setActiveVideo(null);
             refreshStudentMetrics();
@@ -2943,7 +4859,146 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         />
       )}
 
-      {/* Invoice Receipt Modal (Dark Mode Compliant) */}
+      {/* Cancel Order Inline Confirm Modal */}
+      {confirmCancelOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-sm w-full p-5 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4">
+            <h4 className="text-base font-black text-neutral-900 dark:text-white">
+              {t('অর্ডার বাতিল করবেন?', 'Cancel Pending Order?')}
+            </h4>
+            <p className="text-xs text-neutral-600 dark:text-neutral-300">
+              {t(
+                `অর্ডার ${confirmCancelOrder.invoiceNumber} (₹${confirmCancelOrder.amount}) বাতিল করতে চান?`,
+                `Are you sure you want to cancel order ${confirmCancelOrder.invoiceNumber} (₹${confirmCancelOrder.amount})?`
+              )}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmCancelOrder(null)}
+                className="px-4 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-xs font-bold text-neutral-700 dark:text-neutral-300"
+              >
+                {t('না', 'Keep Order')}
+              </button>
+              <button
+                type="button"
+                disabled={orderActionBusyId === confirmCancelOrder.id}
+                onClick={handleConfirmCancelOrder}
+                className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-black"
+              >
+                {t('হ্যাঁ, বাতিল করুন', 'Confirm Cancel')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Official Structured Invoice Modal */}
+      {activeInvoiceDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-lg w-full p-6 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b border-neutral-100 dark:border-neutral-800 pb-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#FF9933]">
+                  {activeInvoiceDetail.issuerName}
+                </p>
+                <h4 className="text-base font-black text-neutral-900 dark:text-white">
+                  {t('অফিসিয়াল ট্যাক্স ও ফি ইনভয়েস', 'Official Fee Invoice')}
+                </h4>
+                <p className="text-[11px] text-neutral-500">{activeInvoiceDetail.issuerAddress}</p>
+                {activeInvoiceDetail.issuerGstin && (
+                  <p className="text-[10px] font-mono text-neutral-500">GSTIN / Tax ID: {activeInvoiceDetail.issuerGstin}</p>
+                )}
+              </div>
+              <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[10px] font-mono font-black uppercase text-neutral-800 dark:text-neutral-200">
+                {activeInvoiceDetail.status}
+              </span>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Invoice Number:</span>
+                <span className="font-mono font-bold text-neutral-900 dark:text-white">{activeInvoiceDetail.invoiceNumber}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Issued Date:</span>
+                <span className="font-mono text-neutral-800 dark:text-neutral-200">{activeInvoiceDetail.issuedAt.split('T')[0]}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Student:</span>
+                <span className="font-bold text-neutral-900 dark:text-white">{activeInvoiceDetail.studentName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Item:</span>
+                <span className="font-bold text-neutral-900 dark:text-white text-right max-w-[260px]">
+                  {activeInvoiceDetail.courseTitle}
+                  {activeInvoiceDetail.batchName ? ` (${activeInvoiceDetail.batchName})` : ''}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-neutral-50 dark:bg-neutral-800/60 rounded-xl p-3.5 border border-neutral-200 dark:border-neutral-700 space-y-1.5 text-xs font-mono tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-neutral-500 font-sans">Course / Sale Price:</span>
+                <span>₹{activeInvoiceDetail.salePrice ?? activeInvoiceDetail.subtotal}</span>
+              </div>
+              {(activeInvoiceDetail.discountAmount ?? 0) > 0 && (
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                  <span className="font-sans">Coupon Discount:</span>
+                  <span>-₹{activeInvoiceDetail.discountAmount}</span>
+                </div>
+              )}
+              {(activeInvoiceDetail.taxAmount ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-neutral-500 font-sans">
+                    {activeInvoiceDetail.taxName || 'Tax'} ({activeInvoiceDetail.taxPercent || 0}%):
+                  </span>
+                  <span>₹{activeInvoiceDetail.taxAmount}</span>
+                </div>
+              )}
+              {(activeInvoiceDetail.platformFee ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-neutral-500 font-sans">Platform Fee:</span>
+                  <span>₹{activeInvoiceDetail.platformFee}</span>
+                </div>
+              )}
+              <div className="flex justify-between font-black text-sm text-neutral-900 dark:text-white pt-1.5 border-t border-neutral-200 dark:border-neutral-700">
+                <span className="font-sans">Total Payable:</span>
+                <span>₹{activeInvoiceDetail.totalAmount}</span>
+              </div>
+              {(activeInvoiceDetail.refundedAmount ?? 0) > 0 && (
+                <div className="flex justify-between font-bold text-purple-600 dark:text-purple-400">
+                  <span className="font-sans">Refunded:</span>
+                  <span>-₹{activeInvoiceDetail.refundedAmount}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-[11px] text-neutral-500 pt-1">
+                <span className="font-sans">Gateway Mode:</span>
+                <span className="uppercase">{activeInvoiceDetail.gatewayMode || 'live'}</span>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold text-neutral-800 dark:text-neutral-200"
+              >
+                {t('প্রিন্ট করুন', 'Print')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveInvoiceDetail(null)}
+                className="px-5 py-2 rounded-xl bg-[#FF9933] text-black text-xs font-extrabold"
+              >
+                {t('বন্ধ করুন', 'Close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Legacy Invoice Receipt Fallback Modal */}
       {receiptOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
           <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-md w-full p-6 border border-neutral-200 dark:border-neutral-800 shadow-2xl space-y-4">

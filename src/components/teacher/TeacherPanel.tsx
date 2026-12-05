@@ -24,12 +24,38 @@ import {
   AttendanceRecord,
   TeacherDashboardData,
   TeacherPerformanceReport,
-  User
+  TeacherAnalyticsReport,
+  Program,
+  User,
+  AcademicCalendarEvent,
+  LiveClassLifecycleStatus,
+  RecordingWorkflowStatus,
+  ScheduleConflictWarning,
+  BankQuestion,
+  Question,
+  AssessmentTypeConfig,
+  DifficultyLevelConfig,
+  AssignmentSubmissionType,
+  AssignmentResubmissionRule,
+  AssignmentLifecycleStatus,
+  QuestionType
 } from '../../types';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
+import { TeacherAnnouncementsTab } from './TeacherAnnouncementsTab';
 import { SocialPlatformIcon } from '../social/OfficialSocialChannels';
 import { OFFICIAL_SOCIAL_CHANNELS } from '../../data/mockData';
 import { CourseExperienceView } from '../student/CourseExperienceView';
+import { LiveClassDetailModal } from '../student/LiveClassDetailModal';
+import { PhysicsTools } from '../student/PhysicsTools';
+import {
+  COMMON_TIMEZONES,
+  formatDateOnlyInTz,
+  formatDateTimeInTz,
+  formatTimeOnlyInTz,
+  getBrowserTimezone,
+  splitIsoToLocalDateTimeInTz,
+  utcIsoFromDateTimeInTz
+} from '../../utils/time';
 import {
   Video,
   Radio,
@@ -66,7 +92,12 @@ import {
   UserCheck,
   Megaphone,
   BarChart3,
-  Check
+  Check,
+  AlertTriangle,
+  Ban,
+  Download,
+  Atom,
+  Globe
 } from 'lucide-react';
 
 interface TeacherPanelProps {
@@ -87,10 +118,13 @@ type TeacherTab =
   | 'live_classes'
   | 'curriculum'
   | 'assignments'
+  | 'assessments'
   | 'recordings'
   | 'materials'
   | 'analytics'
   | 'doubts'
+  | 'announcements'
+  | 'toolkit'
   | 'profile';
 
 type BatchDetailSubTab =
@@ -126,8 +160,8 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   settings,
   onRefreshData
 }) => {
-  const { user, hasPermission, isAdminRole, refreshUser } = useAuth();
-  const { t } = useLanguage();
+  const { user, authReady, isAuthenticated, hasPermission, isAdminRole, refreshUser } = useAuth();
+  const { t, tKey, lang, languages, setLanguage } = useLanguage();
 
   const isPrivilegedAdmin = isAdminRole();
   const hasScopedCourses =
@@ -201,6 +235,20 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
     [studyMaterials, hasScopedCourses, hasScopedBatches, scopedCourseIdSet, scopedProgramIdSet]
   );
 
+  const scopedExams = useMemo(
+    () =>
+      hasScopedCourses || hasScopedBatches
+        ? exams.filter(
+            ex =>
+              (ex.courseId && scopedCourseIdSet.has(ex.courseId)) ||
+              (ex.batchId && scopedBatchIdSet.has(ex.batchId)) ||
+              (ex.programId && scopedProgramIdSet.has(ex.programId)) ||
+              (user?.id && ex.createdBy === user.id)
+          )
+        : exams,
+    [exams, hasScopedCourses, hasScopedBatches, scopedCourseIdSet, scopedBatchIdSet, scopedProgramIdSet, user]
+  );
+
   const canScheduleLive =
     isPrivilegedAdmin || hasPermission('live_classes') || hasPermission('manage_assigned_live_classes');
   const canManageContent =
@@ -222,7 +270,19 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   // Central Teacher Dashboard, Performance, Submissions, Assignments, Attempts & Doubts state
   const [dashboardData, setDashboardData] = useState<TeacherDashboardData | null>(null);
   const [performanceReport, setPerformanceReport] = useState<TeacherPerformanceReport | null>(null);
+  const [teacherAnalytics, setTeacherAnalytics] = useState<TeacherAnalyticsReport | null>(null);
+  const [loadingTeacherAnalytics, setLoadingTeacherAnalytics] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [analyticsPrograms, setAnalyticsPrograms] = useState<Program[]>([]);
+  const [analyticsProgramFilter, setAnalyticsProgramFilter] = useState<string>('all');
+  const [analyticsCourseFilter, setAnalyticsCourseFilter] = useState<string>('all');
   const [perfBatchFilter, setPerfBatchFilter] = useState<string>('');
+  const [analyticsRange, setAnalyticsRange] = useState<'today' | '7d' | '30d' | 'this_month' | 'all'>('30d');
+  const [analyticsActivityFilter, setAnalyticsActivityFilter] = useState<
+    'all' | 'active_learning' | 'no_recent_activity' | 'assessment_pending' | 'completed_recent'
+  >('all');
+  const [analyticsSearch, setAnalyticsSearch] = useState<string>('');
+  const [exportingAnalyticsCsv, setExportingAnalyticsCsv] = useState(false);
   const [examAttempts, setExamAttempts] = useState<ExamAttempt[]>([]);
   const [assignmentsList, setAssignmentsList] = useState<Assignment[]>([]);
   const [submissions, setSubmissions] = useState<AssignmentSubmission[]>([]);
@@ -284,8 +344,13 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   const [lUploadingVideo, setLUploadingVideo] = useState(false);
 
   // Live Class Studio State
-  const [liveViewMode, setLiveViewMode] = useState<'cards' | 'agenda'>('cards');
-  const [liveStatusFilter, setLiveStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'completed'>('all');
+  const [teacherTz, setTeacherTz] = useState<string>(getBrowserTimezone() || 'Asia/Kolkata');
+  const [teacherCalendarEvents, setTeacherCalendarEvents] = useState<AcademicCalendarEvent[]>([]);
+  const [detailLiveClass, setDetailLiveClass] = useState<LiveClass | null>(null);
+  const [liveViewMode, setLiveViewMode] = useState<'cards' | 'agenda' | 'calendar'>('cards');
+  const [liveStatusFilter, setLiveStatusFilter] = useState<
+    'all' | 'upcoming' | 'live' | 'rescheduled' | 'completed' | 'cancelled'
+  >('all');
   const [liveTitle, setLiveTitle] = useState('');
   const [liveSubject, setLiveSubject] = useState('Physics');
   const [liveChapter, setLiveChapter] = useState('Current Electricity');
@@ -300,6 +365,21 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   const [liveJoinNotes, setLiveJoinNotes] = useState('');
   const [liveReminder, setLiveReminder] = useState(true);
   const [showLiveModal, setShowLiveModal] = useState(false);
+  const [liveConflicts, setLiveConflicts] = useState<ScheduleConflictWarning[]>([]);
+
+  // Reschedule / Cancel / Notes Modals
+  const [rescheduleTarget, setRescheduleTarget] = useState<LiveClass | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleDuration, setRescheduleDuration] = useState('90');
+  const [rescheduleReason, setRescheduleReason] = useState('');
+  const [rescheduleConflicts, setRescheduleConflicts] = useState<ScheduleConflictWarning[]>([]);
+
+  const [cancelTarget, setCancelTarget] = useState<LiveClass | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+
+  const [notesTarget, setNotesTarget] = useState<LiveClass | null>(null);
+  const [notesTextInput, setNotesTextInput] = useState('');
 
   // Attach Recording to Live Class Modal
   const [recordingTargetLiveClass, setRecordingTargetLiveClass] = useState<LiveClass | null>(null);
@@ -308,6 +388,12 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   const [attachRecDuration, setAttachRecDuration] = useState('60');
   const [attachRecCourseId, setAttachRecCourseId] = useState('');
   const [attachRecSummary, setAttachRecSummary] = useState('');
+  const [attachRecStatus, setAttachRecStatus] = useState<'published' | 'submitted' | 'processing'>('published');
+  const [attachRecCaptionsUrl, setAttachRecCaptionsUrl] = useState('');
+  const [attachRecTranscript, setAttachRecTranscript] = useState('');
+  const [attachRecVideoLang, setAttachRecVideoLang] = useState<'bn' | 'en' | 'bilingual'>('bn');
+  const [attachRecAudioLang, setAttachRecAudioLang] = useState<'bn' | 'en' | 'bilingual'>('bn');
+  const [attachRecSubLangs, setAttachRecSubLangs] = useState<string>('');
   const [attachRecUploading, setAttachRecUploading] = useState(false);
 
   // Recorded Lecture Form
@@ -318,6 +404,10 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   const [recDuration, setRecDuration] = useState('45');
   const [recVideoUrl, setRecVideoUrl] = useState('');
   const [recSummary, setRecSummary] = useState('');
+  const [recVideoLanguage, setRecVideoLanguage] = useState<'bn' | 'en' | 'bilingual'>('bn');
+  const [recAudioLanguage, setRecAudioLanguage] = useState<'bn' | 'en' | 'bilingual'>('bn');
+  const [recSubtitleLangs, setRecSubtitleLangs] = useState<string>('');
+  const [recSubmitForApproval, setRecSubmitForApproval] = useState(false);
   const [showRecModal, setShowRecModal] = useState(false);
 
   // Study Material Form
@@ -327,6 +417,8 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   const [matChapter, setMatChapter] = useState('Current Electricity');
   const [matCategory, setMatCategory] = useState<MaterialCategory>('formula_sheet');
   const [matAccessRule, setMatAccessRule] = useState<AccessRule>('enrolled');
+  const [matFileLanguage, setMatFileLanguage] = useState<'bn' | 'en' | 'both'>('en');
+  const [matMetadataLanguage, setMatMetadataLanguage] = useState<'bn' | 'en' | 'both'>('both');
   const [matProtected, setMatProtected] = useState(true);
   const [matFileSize, setMatFileSize] = useState('3.8 MB');
   const [matDownloadUrl, setMatDownloadUrl] = useState('');
@@ -342,16 +434,77 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   const [asgBatchId, setAsgBatchId] = useState(scopedBatches[0]?.id || batches[0]?.id || '');
   const [asgCourseId, setAsgCourseId] = useState(scopedCourses[0]?.id || '');
   const [asgSubject, setAsgSubject] = useState('Physics');
+  const [asgChapterTitle, setAsgChapterTitle] = useState('');
+  const [asgTopicTitle, setAsgTopicTitle] = useState('');
   const [asgDeadline, setAsgDeadline] = useState('');
   const [asgTotalMarks, setAsgTotalMarks] = useState('25');
   const [asgRule, setAsgRule] = useState<'file_or_text' | 'file_only' | 'text_only' | 'allow_late'>('file_or_text');
+  const [asgSubmissionType, setAsgSubmissionType] = useState<AssignmentSubmissionType>('pdf_upload');
+  const [asgResubmissionRule, setAsgResubmissionRule] = useState<AssignmentResubmissionRule>('once');
+  const [asgLateAllowed, setAsgLateAllowed] = useState(true);
+  const [asgLatePenalty, setAsgLatePenalty] = useState('0');
   const [asgStatus, setAsgStatus] = useState<'open' | 'closed'>('open');
+  const [asgLifecycleStatus, setAsgLifecycleStatus] = useState<AssignmentLifecycleStatus>('published');
   const [asgDesc, setAsgDesc] = useState('');
   const [asgInstructions, setAsgInstructions] = useState('');
   const [asgAttachmentUrl, setAsgAttachmentUrl] = useState('');
   const [asgQuestions, setAsgQuestions] = useState<AssignmentQuestion[]>([]);
   const [gradingMarksMap, setGradingMarksMap] = useState<Record<string, string>>({});
   const [gradingFeedbackMap, setGradingFeedbackMap] = useState<Record<string, string>>({});
+  const [gradingResubNoteMap, setGradingResubNoteMap] = useState<Record<string, string>>({});
+
+  // Scoped Assessments (Question Bank, Exams & Manual Evaluation) State
+  const [assessSubTab, setAssessSubTab] = useState<'question_bank' | 'exams' | 'evaluation'>('question_bank');
+  const [qbItems, setQbItems] = useState<BankQuestion[]>([]);
+  const [qbLoading, setQbLoading] = useState(false);
+  const [qbSearch, setQbSearch] = useState('');
+  const [qbDifficultyFilter, setQbDifficultyFilter] = useState('all');
+  const [qbStatusFilter, setQbStatusFilter] = useState('all');
+  const [assessmentTypes, setAssessmentTypes] = useState<AssessmentTypeConfig[]>([]);
+  const [difficultyLevels, setDifficultyLevels] = useState<DifficultyLevelConfig[]>([]);
+
+  const [showQbForm, setShowQbForm] = useState(false);
+  const [editingQbId, setEditingQbId] = useState<string | null>(null);
+  const [qbPrompt, setQbPrompt] = useState('');
+  const [qbPromptBn, setQbPromptBn] = useState('');
+  const [qbType, setQbType] = useState<QuestionType>('mcq');
+  const [qbSubject, setQbSubject] = useState('Physics');
+  const [qbChapter, setQbChapter] = useState('');
+  const [qbTopic, setQbTopic] = useState('');
+  const [qbDifficulty, setQbDifficulty] = useState('Medium');
+  const [qbMarks, setQbMarks] = useState('4');
+  const [qbNegMarks, setQbNegMarks] = useState('1');
+  const [qbOptions, setQbOptions] = useState<string[]>(['', '', '', '']);
+  const [qbCorrectIndex, setQbCorrectIndex] = useState('0');
+  const [qbCorrectText, setQbCorrectText] = useState('');
+  const [qbExplanation, setQbExplanation] = useState('');
+  const [qbHint, setQbHint] = useState('');
+
+  const [showExamForm, setShowExamForm] = useState(false);
+  const [editingExamId, setEditingExamId] = useState<string | null>(null);
+  const [exTitle, setExTitle] = useState('');
+  const [exTitleBn, setExTitleBn] = useState('');
+  const [exSubject, setExSubject] = useState('Physics');
+  const [exCourseId, setExCourseId] = useState(scopedCourses[0]?.id || '');
+  const [exBatchId, setExBatchId] = useState(scopedBatches[0]?.id || '');
+  const [exAssessmentType, setExAssessmentType] = useState('chapter_test');
+  const [exDuration, setExDuration] = useState('45');
+  const [exPassingScore, setExPassingScore] = useState('40');
+  const [exSelectionMode, setExSelectionMode] = useState<'manual' | 'random'>('manual');
+  const [exRandomCount, setExRandomCount] = useState('5');
+  const [exShuffleQ, setExShuffleQ] = useState(true);
+  const [exShuffleOpt, setExShuffleOpt] = useState(false);
+  const [exPubMode, setExPubMode] = useState<'immediate' | 'manual'>('immediate');
+  const [exNav, setExNav] = useState<'free' | 'sequential'>('free');
+  const [exMaxAttempts, setExMaxAttempts] = useState('1');
+  const [exShowExp, setExShowExp] = useState(true);
+  const [exSelectedBankIds, setExSelectedBankIds] = useState<string[]>([]);
+  const [exStatus, setExStatus] = useState<'active' | 'draft'>('active');
+
+  const [evalAttempt, setEvalAttempt] = useState<ExamAttempt | null>(null);
+  const [evalMarksMap, setEvalMarksMap] = useState<Record<string, string>>({});
+  const [evalFeedbackMap, setEvalFeedbackMap] = useState<Record<string, string>>({});
+  const [evalFilterMode, setEvalFilterMode] = useState<'pending' | 'all'>('pending');
 
   // Doubt Reply & Scoped Announcement Composer State
   const [replyTextMap, setReplyTextMap] = useState<Record<string, string>>({});
@@ -411,13 +564,14 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
 
   const loadTeacherData = async () => {
     try {
-      const [dash, attemptsData, subsData, doubtsData, asgData, notifsData] = await Promise.all([
+      const [dash, attemptsData, subsData, doubtsData, asgData, notifsData, calData] = await Promise.all([
         api.getTeacherDashboard().catch(() => null),
         api.getAllExamAttempts().catch(() => []),
         api.getAssignmentSubmissions().catch(() => []),
         api.getDoubts().catch(() => []),
         api.getAssignments().catch(() => []),
-        api.getNotifications().catch(() => [])
+        api.getNotifications().catch(() => []),
+        api.getCalendarEvents().catch(() => [])
       ]);
       if (dash) setDashboardData(dash);
       setExamAttempts(Array.isArray(attemptsData) ? attemptsData : []);
@@ -425,28 +579,138 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
       setDoubts(Array.isArray(doubtsData) ? doubtsData : []);
       setAssignmentsList(Array.isArray(asgData) ? asgData : []);
       setScopedAnnouncements(Array.isArray(notifsData) ? notifsData : []);
+      setTeacherCalendarEvents(Array.isArray(calData) ? calData : []);
     } catch (err) {
       console.warn('Teacher data load warning', err);
     }
   };
 
+  const loadTeacherQuestionBank = async () => {
+    setQbLoading(true);
+    try {
+      const res = await api.getQuestionBank({
+        search: qbSearch || undefined,
+        difficulty: qbDifficultyFilter !== 'all' ? qbDifficultyFilter : undefined,
+        status: qbStatusFilter !== 'all' ? qbStatusFilter : undefined,
+        limit: 50
+      });
+      setQbItems(res.items || []);
+    } catch (err) {
+      console.warn('Teacher question bank load error', err);
+    } finally {
+      setQbLoading(false);
+    }
+  };
+
   useEffect(() => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     loadTeacherData();
-    api.getSubjects().then(s => Array.isArray(s) && setSubjects(s)).catch(console.warn);
-    api.getTopics().then(tp => Array.isArray(tp) && setTopics(tp)).catch(console.warn);
+    api.getSubjects().then(s => Array.isArray(s) && setSubjects(s)).catch(() => {});
+    api.getTopics().then(tp => Array.isArray(tp) && setTopics(tp)).catch(() => {});
+    api.getAssessmentTypes().then(at => Array.isArray(at) && setAssessmentTypes(at)).catch(() => {});
+    api.getDifficultyLevels().then(dl => Array.isArray(dl) && setDifficultyLevels(dl)).catch(() => {});
+    loadTeacherQuestionBank();
     const interval = setInterval(loadTeacherData, 10000);
     return () => clearInterval(interval);
-  }, [user?.id]);
+  }, [authReady, isAuthenticated, user?.id]);
 
-  // Load Performance Analytics when viewing analytics tab or changing batch filter
+  useEffect(() => {
+    if (activeTab === 'assessments' && authReady && isAuthenticated && getAuthToken()) {
+      loadTeacherQuestionBank();
+    }
+  }, [activeTab, qbSearch, qbDifficultyFilter, qbStatusFilter, authReady, isAuthenticated, user?.id]);
+
+  // Conflict warnings when Teacher schedules or reschedules
+  useEffect(() => {
+    if (!showLiveModal || !liveScheduledAt) {
+      setLiveConflicts([]);
+      return;
+    }
+    const iso = new Date(liveScheduledAt).toISOString();
+    const timer = setTimeout(() => {
+      api
+        .checkLiveClassConflicts({
+          teacherId: user?.id,
+          batchId: liveBatchId || undefined,
+          courseId: liveCourseId || undefined,
+          scheduledAt: iso,
+          durationMinutes: parseInt(liveDuration, 10) || 90
+        })
+        .then(res => setLiveConflicts(res.warnings || []))
+        .catch(() => setLiveConflicts([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [showLiveModal, liveScheduledAt, liveBatchId, liveCourseId, liveDuration, user?.id]);
+
+  useEffect(() => {
+    if (!rescheduleTarget || !rescheduleDate || !rescheduleTime) {
+      setRescheduleConflicts([]);
+      return;
+    }
+    const iso = utcIsoFromDateTimeInTz(rescheduleDate, rescheduleTime, teacherTz);
+    const timer = setTimeout(() => {
+      api
+        .checkLiveClassConflicts({
+          id: rescheduleTarget.id,
+          teacherId: rescheduleTarget.teacherId || user?.id,
+          batchId: rescheduleTarget.batchId,
+          courseId: rescheduleTarget.courseId,
+          scheduledAt: iso,
+          durationMinutes: parseInt(rescheduleDuration, 10) || rescheduleTarget.durationMinutes
+        })
+        .then(res => setRescheduleConflicts(res.warnings || []))
+        .catch(() => setRescheduleConflicts([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [rescheduleTarget, rescheduleDate, rescheduleTime, rescheduleDuration, teacherTz, user?.id]);
+
+  const loadTeacherAnalytics = async () => {
+    if (!canViewAnalytics) return;
+    setLoadingTeacherAnalytics(true);
+    setAnalyticsError(null);
+    try {
+      const [report] = await Promise.all([
+        api.getTeacherAnalytics({
+          programId: analyticsProgramFilter,
+          courseId: analyticsCourseFilter,
+          batchId: perfBatchFilter || 'all',
+          activityFilter: analyticsActivityFilter,
+          search: analyticsSearch.trim() || undefined,
+          range: analyticsRange,
+          tz: teacherTz
+        }),
+        api
+          .getTeacherPerformance(perfBatchFilter || undefined)
+          .then(setPerformanceReport)
+          .catch(() => setPerformanceReport(null)),
+        analyticsPrograms.length === 0
+          ? api.getPrograms().then(list => setAnalyticsPrograms(Array.isArray(list) ? list : [])).catch(() => {})
+          : Promise.resolve()
+      ]);
+      setTeacherAnalytics(report);
+    } catch (err) {
+      setAnalyticsError(err instanceof Error ? err.message : 'Failed to load analytics');
+    } finally {
+      setLoadingTeacherAnalytics(false);
+    }
+  };
+
+  // Load Performance Analytics when viewing analytics tab or changing filters
   useEffect(() => {
     if (activeTab === 'analytics' && canViewAnalytics) {
-      api
-        .getTeacherPerformance(perfBatchFilter || undefined)
-        .then(setPerformanceReport)
-        .catch(() => setPerformanceReport(null));
+      loadTeacherAnalytics();
     }
-  }, [activeTab, perfBatchFilter, canViewAnalytics]);
+  }, [
+    activeTab,
+    perfBatchFilter,
+    analyticsProgramFilter,
+    analyticsCourseFilter,
+    analyticsRange,
+    analyticsActivityFilter,
+    analyticsSearch,
+    teacherTz,
+    canViewAnalytics
+  ]);
 
   // Load Batch Overview when opening a batch detail workspace
   const loadBatchOverview = async (batchId: string) => {
@@ -554,6 +818,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         courseId: liveCourseId || undefined,
         programId: matchedCourse?.programId || matchedBatch?.programId,
         scheduledAt: liveScheduledAt ? new Date(liveScheduledAt).toISOString() : new Date(Date.now() + 3600000 * 2).toISOString(),
+        timezone: teacherTz,
         durationMinutes: parseInt(liveDuration) || 90,
         meetUrl: liveMeetUrl.trim(),
         provider: liveProvider,
@@ -578,6 +843,96 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
     }
   };
 
+  const handleTeacherLifecycle = async (
+    lc: LiveClass,
+    action: 'start' | 'complete' | 'publish' | 'unpublish'
+  ) => {
+    try {
+      await api.transitionLiveClassLifecycle(lc.id, { action });
+      triggerToast(t(`সেশন স্ট্যাটাস আপডেট (${action}) হয়েছে।`, `Session updated (${action}).`));
+      loadTeacherData();
+      onRefreshData?.();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Status update failed');
+    }
+  };
+
+  const openRescheduleModal = (lc: LiveClass) => {
+    const tz = lc.timezone || teacherTz || 'Asia/Kolkata';
+    const parts = splitIsoToLocalDateTimeInTz(lc.scheduledStartTime || lc.scheduledAt, tz);
+    setRescheduleTarget(lc);
+    setRescheduleDate(parts.date);
+    setRescheduleTime(parts.time);
+    setRescheduleDuration(String(lc.durationMinutes || 90));
+    setRescheduleReason('');
+  };
+
+  const handleTeacherReschedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rescheduleTarget) return;
+    setIsSubmitting(true);
+    try {
+      const nextIso = utcIsoFromDateTimeInTz(rescheduleDate, rescheduleTime, teacherTz);
+      await api.transitionLiveClassLifecycle(rescheduleTarget.id, {
+        action: 'reschedule',
+        scheduledAt: nextIso,
+        durationMinutes: parseInt(rescheduleDuration, 10) || rescheduleTarget.durationMinutes,
+        timezone: teacherTz,
+        reason: rescheduleReason.trim() || undefined
+      });
+      setRescheduleTarget(null);
+      triggerToast(t('ক্লাসের সময়সূচী পরিবর্তন হয়েছে ও শিক্ষার্থীদের জানানো হয়েছে।', 'Rescheduled & students notified!'));
+      loadTeacherData();
+      onRefreshData?.();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Reschedule failed');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleTeacherCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    setIsSubmitting(true);
+    try {
+      await api.transitionLiveClassLifecycle(cancelTarget.id, {
+        action: 'cancel',
+        reason: cancelReason.trim() || 'Cancelled by faculty'
+      });
+      setCancelTarget(null);
+      setCancelReason('');
+      triggerToast(t('লাইভ ক্লাস বাতিল করা হয়েছে।', 'Live class cancelled & students notified.'));
+      loadTeacherData();
+      onRefreshData?.();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Cancel failed');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleTeacherSaveNotes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notesTarget) return;
+    setIsSubmitting(true);
+    try {
+      await api.transitionLiveClassLifecycle(notesTarget.id, {
+        action: 'update_notes',
+        classNotes: notesTextInput.trim(),
+        classNotesBn: notesTextInput.trim()
+      });
+      setNotesTarget(null);
+      triggerToast(t('ক্লাস নোটস সংরক্ষিত হয়েছে!', 'Class notes saved!'));
+      loadTeacherData();
+      onRefreshData?.();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Could not save notes');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const openAttachRecordingModal = (lc: LiveClass) => {
     setRecordingTargetLiveClass(lc);
     setAttachRecTitle(lc.titleBn || lc.title);
@@ -585,6 +940,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
     setAttachRecDuration(String(lc.durationMinutes || 60));
     setAttachRecCourseId(lc.courseId || scopedCourses[0]?.id || '');
     setAttachRecSummary('');
+    setAttachRecStatus('published');
+    setAttachRecCaptionsUrl('');
+    setAttachRecTranscript('');
   };
 
   const handleAttachRecordingFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -609,18 +967,36 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
 
   const handleAttachRecordingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!recordingTargetLiveClass || !attachRecUrl.trim()) return;
+    if (!recordingTargetLiveClass) return;
+    if (attachRecStatus !== 'processing' && !attachRecUrl.trim()) {
+      triggerToast(t('ভিডিও URL অথবা ফাইল আপলোড দিন।', 'Provide video URL or set status to Processing.'));
+      return;
+    }
     setIsSubmitting(true);
     try {
       await api.attachLiveClassRecording(recordingTargetLiveClass.id, {
-        videoUrl: attachRecUrl.trim(),
+        videoUrl: attachRecUrl.trim() || undefined,
         title: attachRecTitle.trim() || recordingTargetLiveClass.title,
         titleBn: attachRecTitle.trim() || recordingTargetLiveClass.titleBn,
         durationMinutes: parseInt(attachRecDuration) || recordingTargetLiveClass.durationMinutes || 60,
         summaryBn: attachRecSummary.trim() || undefined,
-        courseId: attachRecCourseId || recordingTargetLiveClass.courseId
+        courseId: attachRecCourseId || recordingTargetLiveClass.courseId,
+        recordingStatus: attachRecStatus,
+        submitForApproval: attachRecStatus === 'submitted',
+        captionsUrl: attachRecCaptionsUrl.trim() || undefined,
+        transcriptText: attachRecTranscript.trim() || undefined,
+        videoLanguage: attachRecVideoLang,
+        audioLanguage: attachRecAudioLang,
+        subtitleLanguages: attachRecSubLangs
+          .split(',')
+          .map(s => s.trim().toLowerCase())
+          .filter(Boolean)
       });
-      triggerToast(t('লাইভ ক্লাস রেকর্ডিং যুক্ত হয়েছে!', 'Recording attached to live class & synced to library!'));
+      triggerToast(
+        attachRecStatus === 'submitted'
+          ? t('রেকর্ডিং অ্যাডমিন অনুমোদনের জন্য পাঠানো হয়েছে!', 'Recording submitted for Admin approval!')
+          : t('লাইভ ক্লাস রেকর্ডিং যুক্ত হয়েছে!', 'Recording attached & synced!')
+      );
       setRecordingTargetLiveClass(null);
       if (selectedBatchId) loadBatchOverview(selectedBatchId);
       loadTeacherData();
@@ -680,13 +1056,27 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         thumbnail: '',
         views: 0,
         notesAvailable: true,
-        summaryBn: recSummary.trim() || `${recChapter} discussion & numericals.`
+        recordingStatus: recSubmitForApproval ? 'submitted' : 'published',
+        requiresAdminApproval: recSubmitForApproval,
+        summaryBn: recSummary.trim() || `${recChapter} discussion & numericals.`,
+        videoLanguage: recVideoLanguage,
+        audioLanguage: recAudioLanguage,
+        subtitleLanguages: recSubtitleLangs
+          .split(',')
+          .map(s => s.trim().toLowerCase())
+          .filter(Boolean)
       };
       await api.addRecordedClass(newRec);
-      triggerToast(t('লেকচার ভিডিও যুক্ত হয়েছে!', 'Lecture video uploaded to central library!'));
+      triggerToast(
+        recSubmitForApproval
+          ? t('লেকচার অনুমোদনের জন্য পাঠানো হয়েছে!', 'Lecture submitted for Admin approval!')
+          : t('লেকচার ভিডিও যুক্ত হয়েছে!', 'Lecture video uploaded to central library!')
+      );
       setRecTitle('');
       setRecVideoUrl('');
       setRecSummary('');
+      setRecSubtitleLangs('');
+      setRecSubmitForApproval(false);
       setShowRecModal(false);
       onRefreshData?.();
     } catch (err) {
@@ -743,7 +1133,10 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         chapter: matChapter.trim(),
         chapterBn: matChapter.trim(),
         classLevel: matchedCourse?.title || 'Assigned Program',
-        language: 'both',
+        language: matFileLanguage,
+        fileLanguage: matFileLanguage,
+        metadataLanguage: matMetadataLanguage,
+        availableTranslations: matMetadataLanguage === 'both' ? ['bn', 'en'] : [matMetadataLanguage],
         fileSize: matFileSize,
         downloadUrl: matDownloadUrl.trim() || '#',
         pages: 12
@@ -902,10 +1295,17 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
     setAsgBatchId(scopedBatches[0]?.id || batches[0]?.id || '');
     setAsgCourseId(scopedCourses[0]?.id || '');
     setAsgSubject('Physics');
+    setAsgChapterTitle('');
+    setAsgTopicTitle('');
     setAsgDeadline('');
     setAsgTotalMarks('25');
     setAsgRule('file_or_text');
+    setAsgSubmissionType('pdf_upload');
+    setAsgResubmissionRule('once');
+    setAsgLateAllowed(true);
+    setAsgLatePenalty('0');
     setAsgStatus('open');
+    setAsgLifecycleStatus('published');
     setAsgDesc('');
     setAsgInstructions('');
     setAsgAttachmentUrl('');
@@ -924,10 +1324,17 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         title: asgTitle.trim(),
         titleBn: asgTitleBn.trim() || asgTitle.trim(),
         subject: asgSubject || 'Physics',
+        chapterTitle: asgChapterTitle.trim() || undefined,
+        topicTitle: asgTopicTitle.trim() || undefined,
         deadline: asgDeadline || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
         totalMarks: Number(asgTotalMarks) || 25,
         submissionRule: asgRule,
+        submissionType: asgSubmissionType,
+        resubmissionRule: asgResubmissionRule,
+        lateSubmissionAllowed: asgLateAllowed,
+        latePenaltyPercent: Number(asgLatePenalty) || 0,
         status: asgStatus,
+        lifecycleStatus: asgLifecycleStatus,
         description: asgDesc.trim(),
         descriptionBn: asgDesc.trim(),
         instructions: asgInstructions.trim() || undefined,
@@ -989,23 +1396,264 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
     }
   };
 
-  // Grade Assignment Submission
-  const handleGradeSubmission = async (submId: string) => {
+  // Grade Assignment Submission (Draft / Publish / Request Resubmission)
+  const handleGradeSubmission = async (
+    submId: string,
+    action: 'save_draft' | 'publish' | 'request_resubmission' = 'publish'
+  ) => {
     const marksStr = gradingMarksMap[submId];
     const feedback = gradingFeedbackMap[submId] || 'Reviewed by faculty.';
-    if (!marksStr) return;
-    const marks = Number(marksStr);
+    const resubmissionNote = gradingResubNoteMap[submId] || feedback;
+    if (action !== 'request_resubmission' && (marksStr === undefined || marksStr === '')) {
+      triggerToast(t('অনুগ্রহ করে নম্বর লিখুন।', 'Please enter marks awarded.'));
+      return;
+    }
+    const marks = marksStr !== undefined && marksStr !== '' ? Number(marksStr) : undefined;
     try {
       const res = await api.gradeAssignment({
         submissionId: submId,
         marksAwarded: marks,
-        feedback
+        feedback,
+        action,
+        resubmissionNote
       });
       if (res.submissions) setSubmissions(res.submissions);
-      triggerToast(t('অ্যাসাইনমেন্ট গ্রেডিং সম্পন্ন হয়েছে!', 'Assignment successfully graded!'));
+      const labelMap = {
+        save_draft: t('খসড়া মূল্যায়ন সংরক্ষিত হয়েছে।', 'Draft evaluation saved.'),
+        publish: t('অ্যাসাইনমেন্ট নম্বর প্রকাশিত হয়েছে!', 'Assignment grade published to student!'),
+        request_resubmission: t('পুনরায় জমার অনুরোধ পাঠানো হয়েছে।', 'Resubmission requested from student.')
+      };
+      triggerToast(labelMap[action]);
       loadTeacherData();
     } catch (err) {
-      triggerToast(err instanceof Error ? err.message : t('গ্রেডিং সংরক্ষণ ব্যর্থ হয়েছে।', 'Failed to submit grade.'));
+      triggerToast(err instanceof Error ? err.message : t('গ্রেডিং সংরক্ষণ ব্যর্থ হয়েছে।', 'Failed to update evaluation.'));
+    }
+  };
+
+  const handleOpenSignedSubmissionFile = async (sub: AssignmentSubmission, urlOverride?: string, nameOverride?: string) => {
+    const targetUrl = urlOverride || sub.fileUrl;
+    if (!targetUrl) return;
+    try {
+      const signed = await api.getSignedContentUrl({
+        type: 'assignment_submission',
+        id: sub.id,
+        fileUrl: targetUrl
+      });
+      const a = document.createElement('a');
+      a.href = signed.url;
+      a.download = nameOverride || sub.fileName || 'submission';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Unable to fetch signed submission file');
+    }
+  };
+
+  // Teacher Question Bank & Scoped Exam Handlers
+  const resetQbForm = () => {
+    setEditingQbId(null);
+    setQbPrompt('');
+    setQbPromptBn('');
+    setQbType('mcq');
+    setQbSubject('Physics');
+    setQbChapter('');
+    setQbTopic('');
+    setQbDifficulty('Medium');
+    setQbMarks('4');
+    setQbNegMarks('1');
+    setQbOptions(['', '', '', '']);
+    setQbCorrectIndex('0');
+    setQbCorrectText('');
+    setQbExplanation('');
+    setQbHint('');
+  };
+
+  const handleSaveTeacherQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qbPrompt.trim()) return;
+    setIsSubmitting(true);
+    try {
+      const optionObjs = qbOptions
+        .map((txt, idx) => ({ id: ['a', 'b', 'c', 'd'][idx] || `opt-${idx}`, text: txt.trim(), textBn: txt.trim() }))
+        .filter(o => o.text.length > 0);
+      const chosenOpt = optionObjs[Number(qbCorrectIndex) || 0] || optionObjs[0];
+
+      await api.saveBankQuestion({
+        id: editingQbId || undefined,
+        subject: qbSubject.trim() || 'Physics',
+        chapter: qbChapter.trim() || undefined,
+        topic: qbTopic.trim() || qbChapter.trim() || 'General',
+        difficulty: qbDifficulty,
+        type: qbType,
+        marks: Number(qbMarks) || 4,
+        negativeMarks: Number(qbNegMarks) || 0,
+        questionText: qbPrompt.trim(),
+        questionTextBn: qbPromptBn.trim() || qbPrompt.trim(),
+        options: qbType === 'mcq' || qbType === 'multiple_select' ? optionObjs : undefined,
+        correctOptionId: qbType === 'mcq' ? chosenOpt?.id : undefined,
+        correctOptionIds: qbType === 'multiple_select' && chosenOpt ? [chosenOpt.id] : undefined,
+        trueFalseAnswer: qbType === 'true_false' ? qbCorrectText.trim().toLowerCase() === 'true' : undefined,
+        numericalAnswer: qbType === 'numerical' ? Number(qbCorrectText) || 0 : undefined,
+        acceptableAnswers:
+          qbType === 'short_answer' && qbCorrectText.trim()
+            ? qbCorrectText
+                .split(',')
+                .map(s => s.trim())
+                .filter(Boolean)
+            : undefined,
+        explanationEn: qbExplanation.trim() || '',
+        explanationBn: qbExplanation.trim() || '',
+        hintEn: qbHint.trim() || undefined,
+        hintBn: qbHint.trim() || undefined,
+        status: isPrivilegedAdmin ? 'published' : 'in_review'
+      });
+      triggerToast(
+        isPrivilegedAdmin
+          ? t('প্রশ্ন ব্যাংকে প্রকাশিত হয়েছে!', 'Question published to Question Bank!')
+          : t('প্রশ্ন অ্যাডমিন অনুমোদনের জন্য পাঠানো হয়েছে!', 'Question submitted for Admin review!')
+      );
+      resetQbForm();
+      setShowQbForm(false);
+      loadTeacherQuestionBank();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Failed to save question');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resetTeacherExamForm = () => {
+    setEditingExamId(null);
+    setExTitle('');
+    setExTitleBn('');
+    setExSubject('Physics');
+    setExCourseId(scopedCourses[0]?.id || '');
+    setExBatchId(scopedBatches[0]?.id || '');
+    setExAssessmentType('chapter_test');
+    setExDuration('45');
+    setExPassingScore('40');
+    setExSelectionMode('manual');
+    setExRandomCount('5');
+    setExShuffleQ(true);
+    setExShuffleOpt(false);
+    setExPubMode('immediate');
+    setExNav('free');
+    setExMaxAttempts('1');
+    setExShowExp(true);
+    setExSelectedBankIds([]);
+    setExStatus('active');
+  };
+
+  const handleSaveTeacherExam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!exTitle.trim()) return;
+    setIsSubmitting(true);
+    try {
+      const selectedQs: Question[] = qbItems
+        .filter(q => exSelectedBankIds.includes(q.id))
+        .map(q => ({
+          id: q.id,
+          bankQuestionId: q.id,
+          version: q.version,
+          type: q.type,
+          questionText: q.questionText,
+          questionTextBn: q.questionTextBn || q.questionText,
+          options: q.options,
+          correctOptionId: q.correctOptionId,
+          correctOptionIds: q.correctOptionIds,
+          numericalAnswer: q.numericalAnswer,
+          tolerance: q.tolerance,
+          trueFalseAnswer: q.trueFalseAnswer,
+          acceptableAnswers: q.acceptableAnswers,
+          explanationEn: q.explanationEn || '',
+          explanationBn: q.explanationBn || '',
+          solutionEn: q.solutionEn,
+          solutionBn: q.solutionBn,
+          marks: q.marks,
+          negativeMarks: q.negativeMarks,
+          topic: q.topic || q.chapter || 'General',
+          chapter: q.chapter,
+          difficulty: q.difficulty
+        }));
+
+      await api.saveExam({
+        id: editingExamId || undefined,
+        title: exTitle.trim(),
+        titleBn: exTitleBn.trim() || exTitle.trim(),
+        subject: exSubject.trim() || 'Physics',
+        courseId: exCourseId || undefined,
+        batchId: exBatchId || undefined,
+        assessmentType: exAssessmentType,
+        durationMinutes: Number(exDuration) || 45,
+        passMarks: Number(exPassingScore) || 40,
+        questionSelectionMode: exSelectionMode,
+        randomPoolCount: exSelectionMode === 'random' ? Number(exRandomCount) || 5 : undefined,
+        randomizeQuestions: exShuffleQ,
+        shuffleOptions: exShuffleOpt,
+        resultPublicationMode: exPubMode,
+        allowedNavigation: exNav,
+        maxAttempts: Number(exMaxAttempts) || 1,
+        showExplanations: exShowExp,
+        status: exStatus,
+        selectedBankQuestionIds: exSelectionMode === 'manual' ? exSelectedBankIds : undefined,
+        questions: exSelectionMode === 'manual' ? selectedQs : []
+      });
+      triggerToast(t('পরীক্ষা সংরক্ষিত হয়েছে!', 'Scoped exam saved & synced!'));
+      resetTeacherExamForm();
+      setShowExamForm(false);
+      loadTeacherData();
+      onRefreshData?.();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Failed to save exam');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const openAttemptEvaluator = (attempt: ExamAttempt) => {
+    setEvalAttempt(attempt);
+    const nextMarks: Record<string, string> = {};
+    const nextFb: Record<string, string> = {};
+    (attempt.questionSnapshots || []).forEach(q => {
+      const existing = attempt.manualGrades?.[q.id];
+      if (existing) {
+        nextMarks[q.id] = String(existing.marksAwarded);
+        nextFb[q.id] = existing.feedback || '';
+      } else if (q.type === 'short_answer') {
+        nextMarks[q.id] = '0';
+        nextFb[q.id] = '';
+      }
+    });
+    setEvalMarksMap(nextMarks);
+    setEvalFeedbackMap(nextFb);
+  };
+
+  const handleSaveExamEvaluation = async (finalize: boolean) => {
+    if (!evalAttempt) return;
+    const grades: Record<string, { marksAwarded: number; feedback?: string }> = {};
+    Object.entries(evalMarksMap).forEach(([qId, val]) => {
+      if (val !== '') {
+        grades[qId] = {
+          marksAwarded: Number(val),
+          feedback: evalFeedbackMap[qId]?.trim() || undefined
+        };
+      }
+    });
+    setIsSubmitting(true);
+    try {
+      await api.evaluateExamAttempt(evalAttempt.id, { grades, finalize });
+      triggerToast(
+        finalize
+          ? t('পরীক্ষার মূল্যায়ন চূড়ান্ত হয়েছে!', 'Exam evaluation finalized!')
+          : t('খসড়া নম্বর সংরক্ষিত হয়েছে।', 'Draft evaluation saved.')
+      );
+      setEvalAttempt(null);
+      loadTeacherData();
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Evaluation save failed');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -1076,9 +1724,37 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
     return raw.slice(0, 2).toUpperCase();
   }, [user?.name]);
 
+  const pendingRecordingsCount = useMemo(() => {
+    const completedMissingRec = scopedLiveClasses.filter(
+      lc => (lc.effectiveStatus || lc.lifecycleStatus || lc.status) === 'completed' && !lc.recordingAvailable
+    ).length;
+    const pendingWorkflow = scopedRecordedClasses.filter(rc =>
+      ['processing', 'submitted', 'draft'].includes(rc.recordingStatus || 'published')
+    ).length;
+    return completedMissingRec + pendingWorkflow;
+  }, [scopedLiveClasses, scopedRecordedClasses]);
+
   const filteredLiveClasses = useMemo(() => {
-    return scopedLiveClasses.filter(lc => liveStatusFilter === 'all' || lc.status === liveStatusFilter);
+    return scopedLiveClasses.filter(lc => {
+      const eff: LiveClassLifecycleStatus = lc.effectiveStatus || lc.lifecycleStatus || lc.status;
+      if (eff === 'archived') return false;
+      if (liveStatusFilter === 'all') return true;
+      if (liveStatusFilter === 'upcoming') {
+        return ['upcoming', 'published', 'scheduled'].includes(eff);
+      }
+      return eff === liveStatusFilter;
+    });
   }, [scopedLiveClasses, liveStatusFilter]);
+
+  const groupedTeacherCalendar = useMemo(() => {
+    const groups: Record<string, AcademicCalendarEvent[]> = {};
+    teacherCalendarEvents.forEach(ev => {
+      const dateKey = splitIsoToLocalDateTimeInTz(ev.startAt, teacherTz).date;
+      groups[dateKey] = groups[dateKey] || [];
+      groups[dateKey].push(ev);
+    });
+    return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
+  }, [teacherCalendarEvents, teacherTz]);
 
   const workflowBadgeClass = (wf?: string) => {
     switch (wf) {
@@ -1149,6 +1825,23 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-stretch sm:self-auto justify-end">
+            <div className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-neutral-800 border border-neutral-700">
+              <Globe className="w-3.5 h-3.5 text-[#FF9933]" />
+              {languages.filter(l => l.active).map(l => (
+                <button
+                  key={l.code}
+                  type="button"
+                  onClick={() => setLanguage(l.code, 'teacher')}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    lang === l.code
+                      ? 'bg-[#FF9933] text-black'
+                      : 'text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  {l.nativeName}
+                </button>
+              ))}
+            </div>
             <button
               onClick={() => {
                 loadTeacherData();
@@ -1178,6 +1871,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             )}
           </div>
         </div>
+        <p className="mt-3 text-[11px] text-neutral-400">
+          {tKey('teacher.content_language_hint')}
+        </p>
 
         {/* Real-time KPI Ribbon */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-neutral-800 text-neutral-300">
@@ -1355,6 +2051,25 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
           </button>
         )}
 
+        {(canGrade || canManageContent) && (
+          <button
+            onClick={() => setActiveTab('assessments')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 whitespace-nowrap ${
+              activeTab === 'assessments'
+                ? 'bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black shadow-sm'
+                : 'text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/5'
+            }`}
+          >
+            <Award className="w-3.5 h-3.5 text-[#FF9933]" />
+            <span>{t('প্রশ্ন ব্যাংক ও পরীক্ষা', 'Question Bank & Exams')}</span>
+            {(dashboardData?.pendingManualGradings?.length ?? examAttempts.filter(a => a.evaluationStatus === 'pending_manual').length) > 0 && (
+              <span className="w-4 h-4 rounded-full bg-amber-500 text-black text-[10px] flex items-center justify-center font-bold tabular-nums">
+                {dashboardData?.pendingManualGradings?.length ?? examAttempts.filter(a => a.evaluationStatus === 'pending_manual').length}
+              </span>
+            )}
+          </button>
+        )}
+
         {canViewAnalytics && (
           <button
             onClick={() => setActiveTab('analytics')}
@@ -1389,6 +2104,18 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         )}
 
         <button
+          onClick={() => setActiveTab('announcements')}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 whitespace-nowrap ${
+            activeTab === 'announcements'
+              ? 'bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black shadow-sm'
+              : 'text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/5'
+          }`}
+        >
+          <Megaphone className="w-3.5 h-3.5 text-[#FF9933]" />
+          <span>{t('ঘোষণা ও নোটিশ', 'Announcements')} ({scopedAnnouncements.length})</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('recordings')}
           className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 whitespace-nowrap ${
             activeTab === 'recordings'
@@ -1410,6 +2137,18 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         >
           <BookOpen className="w-3.5 h-3.5 text-[#FF9933]" />
           <span>{t('মেটেরিয়ালস', 'Materials')} ({scopedStudyMaterials.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('toolkit')}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 whitespace-nowrap ${
+            activeTab === 'toolkit'
+              ? 'bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black shadow-sm'
+              : 'text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/5'
+          }`}
+        >
+          <Atom className="w-3.5 h-3.5 text-[#FF9933]" />
+          <span>{t('ফিজিক্স টুলকিট', 'Physics Toolkit')}</span>
         </button>
 
         <button
@@ -1495,19 +2234,19 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                             {lc.titleBn || lc.title}
                           </h4>
                           <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
-                            {new Date(lc.scheduledAt).toLocaleString()} · {lc.durationMinutes}m
+                            {formatDateTimeInTz(lc.scheduledStartTime || lc.scheduledAt, teacherTz, lang)} · {lc.durationMinutes}m
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <a
-                            href={lc.meetUrl}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => setDetailLiveClass(lc)}
                             className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black text-[11px] font-bold"
                           >
-                            Host
-                          </a>
+                            Host / Room
+                          </button>
                           <button
+                            type="button"
                             onClick={() => {
                               if (lc.batchId) setAttBatchId(lc.batchId);
                               setAttLiveClassId(lc.id);
@@ -1610,23 +2349,75 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
               <div className="flex items-center justify-between">
                 <h3 className="font-black text-base text-neutral-900 dark:text-white flex items-center gap-2">
                   <Megaphone className="w-4 h-4 text-[#FF9933]" />
-                  <span>{t('সাম্প্রতিক ঘোষণা ও পরীক্ষা', 'Notices & Upcoming Exams')}</span>
+                  <span>{t('মূল্যায়ন ও আসন্ন পরীক্ষা', 'Pending Evaluations & Exams')}</span>
                 </h3>
+                {(canGrade || canManageContent) && (
+                  <button
+                    onClick={() => {
+                      setAssessSubTab('evaluation');
+                      setActiveTab('assessments');
+                    }}
+                    className="text-xs font-bold text-[#FF9933] hover:underline"
+                  >
+                    {t('সব দেখুন', 'Open Queue')} →
+                  </button>
+                )}
               </div>
               <div className="space-y-2.5 text-xs">
-                {(dashboardData?.upcomingExams || exams.filter(ex => ex.status !== 'completed')).slice(0, 2).map(ex => (
+                {(dashboardData?.pendingManualGradings || []).slice(0, 2).map(att => (
+                  <div
+                    key={att.id}
+                    className="p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-400">Manual Exam Grading</p>
+                      <p className="font-bold text-neutral-900 dark:text-white truncate">{att.studentName}</p>
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">{att.examTitle}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssessSubTab('evaluation');
+                        setActiveTab('assessments');
+                        openAttemptEvaluator(att);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black text-[11px] font-bold shrink-0"
+                    >
+                      Evaluate
+                    </button>
+                  </div>
+                ))}
+                {(dashboardData?.upcomingExams || scopedExams.filter(ex => ex.status !== 'completed')).slice(0, 2).map(ex => (
                   <div
                     key={ex.id}
                     className="p-3 rounded-2xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/70 dark:border-orange-900/40"
                   >
-                    <p className="text-[10px] font-bold uppercase text-[#FF9933]">Upcoming Exam · {ex.subject}</p>
+                    <p className="text-[10px] font-bold uppercase text-[#FF9933]">Exam · {ex.subject}</p>
                     <p className="font-bold text-neutral-900 dark:text-white">{ex.titleBn || ex.title}</p>
                     <p className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
                       {ex.durationMinutes} mins · {ex.totalMarks} marks
                     </p>
                   </div>
                 ))}
-                {(dashboardData?.recentAnnouncements || scopedAnnouncements).slice(0, 3).map(ann => (
+                {(dashboardData?.recentSubmissions || []).slice(0, 2).map(sub => (
+                  <div
+                    key={sub.id}
+                    className="p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-white/10 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-neutral-900 dark:text-white truncate">{sub.studentName}</p>
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">{sub.assignmentTitle}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('assignments')}
+                      className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-white/15 text-[11px] font-bold shrink-0"
+                    >
+                      Grade
+                    </button>
+                  </div>
+                ))}
+                {(dashboardData?.recentAnnouncements || scopedAnnouncements).slice(0, 2).map(ann => (
                   <div
                     key={ann.id}
                     className="p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-white/10"
@@ -2393,23 +3184,34 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
       {/* 3. LIVE CLASSES STUDIO */}
       {activeTab === 'live_classes' && (
         <div className="space-y-4">
-          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10">
+          <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10">
             <div>
               <h3 className="font-black text-lg text-neutral-900 dark:text-white">
                 {t('লাইভ ক্লাস শিডিউলার ও পরিচালনা', 'Live Class Studio & Schedule')}
               </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                {t(
-                  'নির্ধারিত লাইভ ক্লাস স্টুডেন্ট অ্যাপ ও ওয়েবসাইটে প্রদর্শিত হয় এবং পরে রেকর্ডিং সংযুক্ত করা যায়।',
-                  'Classes scheduled here sync to Student Website & Mobile App, and allow recording attachment afterward.'
-                )}
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">
+                {dashboardData?.todaysClasses?.length ?? 0} {t('আজকের ক্লাস', 'today')} ·{' '}
+                {dashboardData?.upcomingLiveClasses?.length ?? 0} {t('আসন্ন', 'upcoming')} ·{' '}
+                {pendingRecordingsCount} {t('পেন্ডিং রেকর্ডিং', 'pending recordings')}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Timezone"
+                value={teacherTz}
+                onChange={e => setTeacherTz(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 text-xs font-medium"
+              >
+                {COMMON_TIMEZONES.map(tz => (
+                  <option key={tz.value} value={tz.value}>{tz.value}</option>
+                ))}
+              </select>
+
               <div className="flex items-center bg-neutral-100 dark:bg-neutral-900 p-1 rounded-xl text-xs font-bold">
-                {(['all', 'upcoming', 'live', 'completed'] as const).map(st => (
+                {(['all', 'upcoming', 'live', 'rescheduled', 'completed', 'cancelled'] as const).map(st => (
                   <button
                     key={st}
+                    type="button"
                     onClick={() => setLiveStatusFilter(st)}
                     className={`px-2.5 py-1 rounded-lg capitalize ${
                       liveStatusFilter === st
@@ -2423,6 +3225,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
               </div>
               <div className="flex items-center bg-neutral-100 dark:bg-neutral-900 p-1 rounded-xl text-xs font-bold">
                 <button
+                  type="button"
                   onClick={() => setLiveViewMode('cards')}
                   className={`px-2.5 py-1 rounded-lg ${
                     liveViewMode === 'cards' ? 'bg-white dark:bg-neutral-800 text-black dark:text-white' : 'text-neutral-500'
@@ -2431,6 +3234,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                   Cards
                 </button>
                 <button
+                  type="button"
                   onClick={() => setLiveViewMode('agenda')}
                   className={`px-2.5 py-1 rounded-lg ${
                     liveViewMode === 'agenda' ? 'bg-white dark:bg-neutral-800 text-black dark:text-white' : 'text-neutral-500'
@@ -2438,9 +3242,19 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                 >
                   Agenda
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setLiveViewMode('calendar')}
+                  className={`px-2.5 py-1 rounded-lg ${
+                    liveViewMode === 'calendar' ? 'bg-white dark:bg-neutral-800 text-black dark:text-white' : 'text-neutral-500'
+                  }`}
+                >
+                  Calendar
+                </button>
               </div>
               {canScheduleLive && (
                 <button
+                  type="button"
                   onClick={() => setShowLiveModal(true)}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black text-xs font-bold hover:opacity-90 transition-colors"
                 >
@@ -2451,140 +3265,247 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             </div>
           </div>
 
-          {liveViewMode === 'agenda' ? (
+          {liveViewMode === 'calendar' ? (
+            <div className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 p-5 space-y-4">
+              {groupedTeacherCalendar.length === 0 ? (
+                <p className="py-8 text-center text-xs text-neutral-500">
+                  {t('ক্যালেন্ডারে কোনো নির্ধারিত ক্লাস বা পরীক্ষা নেই।', 'No upcoming sessions or exams on your calendar.')}
+                </p>
+              ) : (
+                groupedTeacherCalendar.map(([dateKey, items]) => (
+                  <div key={dateKey} className="space-y-2">
+                    <h4 className="text-xs font-bold text-neutral-500 border-b border-neutral-100 dark:border-white/10 pb-1">
+                      {formatDateOnlyInTz(`${dateKey}T12:00:00Z`, teacherTz, lang)}
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {items.map(ev => (
+                        <div
+                          key={ev.id}
+                          onClick={() => {
+                            if (ev.type === 'live_class') {
+                              const found = scopedLiveClasses.find(l => l.id === ev.refId);
+                              if (found) setDetailLiveClass(found);
+                            }
+                          }}
+                          className={`p-3 rounded-2xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-neutral-900/50 flex items-center justify-between gap-2 text-xs ${
+                            ev.type === 'live_class' ? 'cursor-pointer hover:border-[#FF9933]' : ''
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-[#FF9933] uppercase">
+                              {ev.type.replace('_', ' ')} · <span className="tabular-nums">{formatTimeOnlyInTz(ev.startAt, teacherTz, lang)}</span>
+                            </p>
+                            <p className="font-bold text-neutral-900 dark:text-white truncate">{ev.titleBn || ev.title}</p>
+                          </div>
+                          <span className="text-[11px] font-semibold uppercase text-neutral-500 shrink-0">{ev.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : liveViewMode === 'agenda' ? (
             <div className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 divide-y divide-neutral-100 dark:divide-white/10">
               {filteredLiveClasses
                 .slice()
                 .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
-                .map(lc => (
-                  <div key={lc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5">
-                      <span className="text-[10px] font-bold uppercase text-[#FF9933]">
-                        {new Date(lc.scheduledAt).toLocaleString()} · {lc.status} · {lc.durationMinutes}m
-                      </span>
-                      <h4 className="font-bold text-sm text-neutral-900 dark:text-white">{lc.titleBn || lc.title}</h4>
-                      <p className="text-neutral-500 dark:text-neutral-400">
-                        {lc.subject} · {lc.chapter}
-                        {lc.topic ? ` · ${lc.topic}` : ''} · {lc.provider || 'google_meet'}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <a
-                        href={lc.meetUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black font-bold"
-                      >
-                        Host / Join
-                      </a>
-                      {canScheduleLive && (
+                .map(lc => {
+                  const eff = lc.effectiveStatus || lc.lifecycleStatus || lc.status;
+                  return (
+                    <div key={lc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="space-y-0.5">
+                        <span className="text-[11px] font-bold uppercase text-[#FF9933] tabular-nums">
+                          {formatDateTimeInTz(lc.scheduledStartTime || lc.scheduledAt, teacherTz, lang)} · {eff} · {lc.durationMinutes}m
+                        </span>
+                        <h4 className="font-bold text-sm text-neutral-900 dark:text-white">{lc.titleBn || lc.title}</h4>
+                        <p className="text-neutral-500 dark:text-neutral-400">
+                          {lc.subject} · {lc.chapter}
+                          {lc.topic ? ` · ${lc.topic}` : ''} · {lc.provider || 'google_meet'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
-                          onClick={() => openAttachRecordingModal(lc)}
-                          className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-white/15 font-bold text-neutral-800 dark:text-neutral-200"
+                          type="button"
+                          onClick={() => setDetailLiveClass(lc)}
+                          className="px-3 py-1.5 rounded-xl bg-[#FF9933] text-black font-bold"
                         >
-                          {lc.recordingAvailable ? 'Recording Linked' : 'Attach Recording'}
+                          Room / Details
                         </button>
-                      )}
+                        {canScheduleLive && (
+                          <button
+                            type="button"
+                            onClick={() => openAttachRecordingModal(lc)}
+                            className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-white/15 font-bold text-neutral-800 dark:text-neutral-200"
+                          >
+                            {lc.recordingAvailable ? 'Update Rec' : 'Attach Recording'}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredLiveClasses.map(lc => (
-                <div
-                  key={lc.id}
-                  className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 shadow-xs flex flex-col justify-between space-y-4 hover:border-neutral-300 dark:hover:border-white/25 transition-all"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF9933] bg-orange-50 dark:bg-orange-950/40 px-2 py-0.5 rounded-md">
-                        {lc.subject} · {lc.chapter}
-                      </span>
-                      <span className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded-md">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                        {lc.status.toUpperCase()}
-                      </span>
-                    </div>
-                    <h4 className="font-black text-base text-neutral-900 dark:text-white mt-2">
-                      {lc.titleBn || lc.title}
-                    </h4>
-                    <div className="mt-3 space-y-1.5 text-xs text-neutral-500 dark:text-neutral-400">
-                      <div className="flex items-center gap-2 tabular-nums">
-                        <Clock className="w-3.5 h-3.5 text-neutral-400" />
-                        <span>
-                          {new Date(lc.scheduledAt).toLocaleString()} ({lc.durationMinutes} mins)
+              {filteredLiveClasses.map(lc => {
+                const eff: LiveClassLifecycleStatus = lc.effectiveStatus || lc.lifecycleStatus || lc.status;
+                return (
+                  <div
+                    key={lc.id}
+                    className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 shadow-xs flex flex-col justify-between space-y-4 hover:border-neutral-300 dark:hover:border-white/25 transition-all"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[#FF9933]">
+                          {lc.subject} · {lc.chapter}
                         </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Users className="w-3.5 h-3.5 text-neutral-400" />
-                        <span>
-                          Faculty: {lc.teacherName}
-                          {lc.recordingAvailable ? ' · Recording Attached' : ''}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-neutral-100 dark:border-white/10">
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={lc.meetUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FF9933] text-black text-xs font-bold hover:bg-[#ffaa55] transition-all"
-                      >
-                        <Radio className="w-3.5 h-3.5" />
-                        <span>{t('ক্লাস চালু করো', 'Start / Join')}</span>
-                      </a>
-                      {canScheduleLive && (
-                        <button
-                          onClick={() => openAttachRecordingModal(lc)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 text-xs font-bold hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                        <span
+                          className={`font-bold uppercase text-[11px] ${
+                            eff === 'live'
+                              ? 'text-red-600 dark:text-red-400'
+                              : eff === 'cancelled'
+                              ? 'text-red-500'
+                              : eff === 'completed'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-blue-600 dark:text-blue-400'
+                          }`}
                         >
-                          <Video className="w-3.5 h-3.5 text-[#FF9933]" />
-                          <span>{lc.recordingAvailable ? 'Update Rec' : 'Attach Recording'}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {canScheduleLive &&
-                      (confirmDeleteKey === `live:${lc.id}` ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={async () => {
-                              try {
-                                await api.deleteLiveClass(lc.id);
-                                setConfirmDeleteKey(null);
-                                triggerToast(t('লাইভ ক্লাস বাতিল করা হয়েছে।', 'Live class deleted.'));
-                                onRefreshData?.();
-                              } catch (err) {
-                                triggerToast(err instanceof Error ? err.message : 'Delete failed');
-                              }
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-bold"
-                          >
-                            {t('নিশ্চিত?', 'Confirm?')}
-                          </button>
-                          <button
-                            onClick={() => setConfirmDeleteKey(null)}
-                            className="px-2 py-1 rounded-lg bg-neutral-200 text-neutral-700 text-[10px] font-bold"
-                          >
-                            ✕
-                          </button>
+                          {eff}
+                        </span>
+                      </div>
+                      <h4 className="font-black text-base text-neutral-900 dark:text-white mt-2">
+                        {lc.titleBn || lc.title}
+                      </h4>
+                      <div className="mt-3 space-y-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+                        <div className="flex items-center gap-2 tabular-nums">
+                          <Clock className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                          <span>
+                            {formatDateTimeInTz(lc.scheduledStartTime || lc.scheduledAt, teacherTz, lang)} · {lc.durationMinutes} mins
+                          </span>
                         </div>
-                      ) : (
+                        <div className="flex items-center gap-2">
+                          <Users className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                          <span>
+                            {lc.teacherName}
+                            {lc.recordingAvailable ? ' · Recording Attached' : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-neutral-100 dark:border-white/10">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <button
-                          onClick={() => setConfirmDeleteKey(`live:${lc.id}`)}
-                          className="p-2 text-neutral-400 hover:text-red-600 transition-colors"
-                          title="Cancel class"
+                          type="button"
+                          onClick={() => setDetailLiveClass(lc)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FF9933] text-black font-bold hover:bg-[#ffaa55]"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Radio className="w-3.5 h-3.5" />
+                          <span>{t('রুম ও বিস্তারিত', 'Room & Details')}</span>
                         </button>
-                      ))}
+
+                        {canScheduleLive && ['published', 'scheduled', 'rescheduled'].includes(eff) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleTeacherLifecycle(lc, 'start')}
+                              className="px-2.5 py-1.5 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 font-bold"
+                            >
+                              Start
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openRescheduleModal(lc)}
+                              className="px-2.5 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 font-semibold"
+                            >
+                              Reschedule
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCancelTarget(lc)}
+                              className="px-2.5 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-red-600 dark:text-red-400 font-semibold"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+
+                        {canScheduleLive && eff === 'live' && (
+                          <button
+                            type="button"
+                            onClick={() => handleTeacherLifecycle(lc, 'complete')}
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold"
+                          >
+                            Complete
+                          </button>
+                        )}
+
+                        {canScheduleLive && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotesTarget(lc);
+                                setNotesTextInput(lc.classNotesBn || lc.classNotes || '');
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 font-semibold"
+                            >
+                              Notes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openAttachRecordingModal(lc)}
+                              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 font-bold"
+                            >
+                              <Video className="w-3.5 h-3.5 text-[#FF9933]" />
+                              <span>{lc.recordingAvailable ? 'Update Rec' : 'Attach Rec'}</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {canScheduleLive &&
+                        (confirmDeleteKey === `live:${lc.id}` ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await api.deleteLiveClass(lc.id);
+                                  setConfirmDeleteKey(null);
+                                  triggerToast(t('লাইভ ক্লাস মুছে ফেলা হয়েছে।', 'Live class deleted.'));
+                                  onRefreshData?.();
+                                } catch (err) {
+                                  triggerToast(err instanceof Error ? err.message : 'Delete failed');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-bold"
+                            >
+                              {t('নিশ্চিত?', 'Confirm?')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(null)}
+                              className="px-2 py-1 rounded-lg bg-neutral-200 text-neutral-700 text-[10px] font-bold"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(`live:${lc.id}`)}
+                            className="p-2 text-neutral-400 hover:text-red-600 transition-colors"
+                            title="Delete class"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -3186,15 +4107,52 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                   onChange={e => setAsgSubject(e.target.value)}
                   className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
                 />
+                <input
+                  type="text"
+                  placeholder="Chapter Title (optional)"
+                  value={asgChapterTitle}
+                  onChange={e => setAsgChapterTitle(e.target.value)}
+                  className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                />
+                <input
+                  type="text"
+                  placeholder="Topic Title (optional)"
+                  value={asgTopicTitle}
+                  onChange={e => setAsgTopicTitle(e.target.value)}
+                  className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <select
-                  value={asgRule}
-                  onChange={e => setAsgRule(e.target.value as 'file_or_text' | 'file_only' | 'text_only' | 'allow_late')}
+                  value={asgSubmissionType}
+                  onChange={e => setAsgSubmissionType(e.target.value as AssignmentSubmissionType)}
                   className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
                 >
-                  <option value="file_or_text">File or Text Submission</option>
-                  <option value="file_only">PDF / Image File Only</option>
-                  <option value="text_only">Written Text Only</option>
-                  <option value="allow_late">Allow Late Submission</option>
+                  <option value="pdf_upload">Type: PDF Upload</option>
+                  <option value="image_upload">Type: Handwritten Image</option>
+                  <option value="multi_file">Type: Multi-File Bundle</option>
+                  <option value="text_response">Type: Written Text</option>
+                  <option value="file_or_text">Type: File or Text</option>
+                </select>
+                <select
+                  value={asgResubmissionRule}
+                  onChange={e => setAsgResubmissionRule(e.target.value as AssignmentResubmissionRule)}
+                  className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                >
+                  <option value="none">Resubmission: Not Allowed</option>
+                  <option value="once">Resubmission: Once</option>
+                  <option value="teacher_approved">Resubmission: Teacher Approved</option>
+                  <option value="unlimited_before_deadline">Resubmission: Unlimited Before Due</option>
+                </select>
+                <select
+                  value={asgLifecycleStatus}
+                  onChange={e => setAsgLifecycleStatus(e.target.value as AssignmentLifecycleStatus)}
+                  className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                >
+                  <option value="published">Lifecycle: Published</option>
+                  <option value="draft">Lifecycle: Draft</option>
+                  <option value="closed">Lifecycle: Closed</option>
                 </select>
                 <select
                   value={asgStatus}
@@ -3204,6 +4162,31 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                   <option value="open">Open for Submissions</option>
                   <option value="closed">Closed</option>
                 </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 px-1">
+                <label className="flex items-center gap-2 font-bold text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={asgLateAllowed}
+                    onChange={e => setAsgLateAllowed(e.target.checked)}
+                    className="rounded accent-[#FF9933]"
+                  />
+                  <span>Allow Late Submissions</span>
+                </label>
+                {asgLateAllowed && (
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-neutral-500">Late Penalty %:</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={asgLatePenalty}
+                      onChange={e => setAsgLatePenalty(e.target.value)}
+                      className="w-20 p-1.5 rounded-lg border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                  </div>
+                )}
               </div>
 
               <textarea
@@ -3320,7 +4303,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                       </div>
                       <h5 className="font-bold text-sm text-neutral-900 dark:text-white">{a.titleBn || a.title}</h5>
                       <p className="text-neutral-500 dark:text-neutral-400 line-clamp-2">{a.descriptionBn || a.description}</p>
-                      <div className="flex items-center gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
                           onClick={() => {
                             setEditingAsgId(a.id);
@@ -3329,10 +4312,17 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                             setAsgBatchId(a.batchId);
                             setAsgCourseId(a.courseId || '');
                             setAsgSubject(a.subject || 'Physics');
+                            setAsgChapterTitle(a.chapterTitle || '');
+                            setAsgTopicTitle(a.topicTitle || '');
                             setAsgDeadline(a.deadline);
                             setAsgTotalMarks(String(a.totalMarks));
                             setAsgRule(a.submissionRule || 'file_or_text');
+                            setAsgSubmissionType(a.submissionType || 'pdf_upload');
+                            setAsgResubmissionRule(a.resubmissionRule || 'once');
+                            setAsgLateAllowed(a.lateSubmissionAllowed !== false);
+                            setAsgLatePenalty(String(a.latePenaltyPercent ?? 0));
                             setAsgStatus(a.status);
+                            setAsgLifecycleStatus(a.lifecycleStatus || 'published');
                             setAsgDesc(a.description || '');
                             setAsgInstructions(a.instructions || '');
                             setAsgAttachmentUrl(a.attachmentUrl || '');
@@ -3342,6 +4332,19 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                           className="px-3 py-1 rounded-lg border border-neutral-200 dark:border-white/15 font-bold"
                         >
                           Edit
+                        </button>
+                        <button
+                          onClick={async () => {
+                            try {
+                              await api.notifyAssignmentDeadline(a.id);
+                              triggerToast(t('ডেডলাইন রিমাইন্ডার পাঠানো হয়েছে!', 'Deadline reminder sent to enrolled students!'));
+                            } catch (err) {
+                              triggerToast(err instanceof Error ? err.message : 'Failed to send reminder');
+                            }
+                          }}
+                          className="px-3 py-1 rounded-lg border border-orange-200 dark:border-orange-900/40 text-[#FF9933] font-bold"
+                        >
+                          Remind Due
                         </button>
                         <button
                           onClick={async () => {
@@ -3379,63 +4382,87 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
               Student Submissions ({submissions.length})
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {submissions.map(sub => (
-                <div
-                  key={sub.id}
-                  className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 shadow-xs space-y-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center font-bold text-xs text-neutral-700 dark:text-neutral-200">
-                        {sub.studentName.charAt(0)}
+              {submissions.map(sub => {
+                const isDraftGrade = sub.evaluationStatus === 'draft' && !sub.evaluationPublished;
+                const isGraded = sub.status === 'graded' || sub.evaluationPublished;
+                return (
+                  <div
+                    key={sub.id}
+                    className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 shadow-xs space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center font-bold text-xs text-neutral-700 dark:text-neutral-200">
+                          {sub.studentName.charAt(0)}
+                        </div>
+                        <div>
+                          <h4 className="font-bold text-xs text-neutral-900 dark:text-white">
+                            {sub.studentName}
+                            {sub.attemptNumber && sub.attemptNumber > 1 ? ` · Attempt #${sub.attemptNumber}` : ''}
+                          </h4>
+                          <p className="text-[10px] text-neutral-400 tabular-nums">
+                            {new Date(sub.submittedAt).toLocaleDateString()}
+                            {sub.isLate && <span className="ml-1.5 text-red-500 font-bold">· LATE</span>}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <h4 className="font-bold text-xs text-neutral-900 dark:text-white">{sub.studentName}</h4>
-                        <p className="text-[10px] text-neutral-400">
-                          {new Date(sub.submittedAt).toLocaleDateString()}
-                        </p>
-                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          isGraded
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : sub.status === 'resubmission_requested'
+                            ? 'bg-red-100 text-red-700'
+                            : isDraftGrade
+                            ? 'bg-sky-100 text-sky-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {isGraded
+                          ? `Published (${sub.marksAwarded} Marks)`
+                          : sub.status === 'resubmission_requested'
+                          ? 'Resubmission Requested'
+                          : isDraftGrade
+                          ? `Draft Grade (${sub.marksAwarded})`
+                          : 'Pending Grading'}
+                      </span>
                     </div>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        sub.status === 'graded' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {sub.status === 'graded' ? `Graded (${sub.marksAwarded} Marks)` : 'Pending Grading'}
-                    </span>
-                  </div>
 
-                  <div>
-                    <p className="text-xs font-bold text-neutral-800 dark:text-neutral-200">{sub.assignmentTitle}</p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 italic">
-                      "{sub.notes || 'Solution attached'}"
-                    </p>
-                    <div className="mt-2 flex items-center gap-2 text-[11px] text-[#FF9933] font-bold">
-                      <FileText className="w-3.5 h-3.5" />
-                      {sub.fileUrl ? (
-                        <a
-                          href={sub.fileUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline inline-flex items-center gap-1"
-                        >
-                          <span>{sub.fileName}</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      ) : (
-                        <span>{sub.fileName}</span>
+                    <div>
+                      <p className="text-xs font-bold text-neutral-800 dark:text-neutral-200">{sub.assignmentTitle}</p>
+                      {(sub.textAnswer || sub.notes) && (
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1 p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900/50 border border-neutral-200/70 dark:border-white/5">
+                          {sub.textAnswer || sub.notes}
+                        </p>
+                      )}
+                      {(sub.fileUrl || (sub.fileUrls && sub.fileUrls.length > 0)) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                          {(sub.fileUrls && sub.fileUrls.length > 0 ? sub.fileUrls : [{ url: sub.fileUrl!, name: sub.fileName || 'Attachment' }]).map((f, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => handleOpenSignedSubmissionFile(sub, f.url, f.name)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-50 dark:bg-orange-950/30 text-[#FF9933] border border-orange-200 dark:border-orange-900/40 hover:underline"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>{f.name}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
-                  </div>
 
-                  {sub.status === 'graded' ? (
-                    <div className="bg-neutral-50 dark:bg-neutral-900/60 p-3 rounded-2xl border border-neutral-200 dark:border-white/10 text-xs">
-                      <p className="font-bold text-neutral-900 dark:text-white">Marks: {sub.marksAwarded}</p>
-                      <p className="text-neutral-600 dark:text-neutral-300 mt-0.5 text-[11px]">
-                        Feedback: {sub.feedback}
-                      </p>
-                    </div>
-                  ) : (
+                    {isGraded && (
+                      <div className="bg-emerald-50/60 dark:bg-emerald-950/20 p-3 rounded-2xl border border-emerald-200 dark:border-emerald-900/40 text-xs">
+                        <p className="font-bold text-neutral-900 dark:text-white tabular-nums">
+                          Published Marks: {sub.marksAwarded}
+                        </p>
+                        <p className="text-neutral-600 dark:text-neutral-300 mt-0.5 text-[11px]">
+                          Feedback: {sub.feedback}
+                        </p>
+                      </div>
+                    )}
+
                     <div className="pt-2 border-t border-neutral-100 dark:border-white/10 space-y-2">
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -3444,8 +4471,8 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                           </label>
                           <input
                             type="number"
-                            placeholder="e.g. 18"
-                            value={gradingMarksMap[sub.id] || ''}
+                            placeholder={sub.marksAwarded !== undefined ? String(sub.marksAwarded) : 'e.g. 18'}
+                            value={gradingMarksMap[sub.id] ?? (sub.marksAwarded !== undefined ? String(sub.marksAwarded) : '')}
                             onChange={e =>
                               setGradingMarksMap(prev => ({ ...prev, [sub.id]: e.target.value }))
                             }
@@ -3459,7 +4486,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                           <input
                             type="text"
                             placeholder="Well done / remarks..."
-                            value={gradingFeedbackMap[sub.id] || ''}
+                            value={gradingFeedbackMap[sub.id] ?? (sub.feedback || '')}
                             onChange={e =>
                               setGradingFeedbackMap(prev => ({ ...prev, [sub.id]: e.target.value }))
                             }
@@ -3467,177 +4494,1352 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                           />
                         </div>
                       </div>
-                      <button
-                        onClick={() => handleGradeSubmission(sub.id)}
-                        className="w-full py-2 rounded-xl bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black text-xs font-bold hover:opacity-90 transition-colors"
-                      >
-                        {t('মূল্যায়ন সংরক্ষণ করুন', 'Submit Grade to Student')}
-                      </button>
+                      <input
+                        type="text"
+                        placeholder="Optional resubmission guidance note..."
+                        value={gradingResubNoteMap[sub.id] || ''}
+                        onChange={e => setGradingResubNoteMap(prev => ({ ...prev, [sub.id]: e.target.value }))}
+                        className="w-full text-[11px] p-2 rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-neutral-900/50"
+                      />
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleGradeSubmission(sub.id, 'save_draft')}
+                          className="py-2 rounded-xl border border-neutral-300 dark:border-white/15 text-neutral-800 dark:text-neutral-200 text-[11px] font-bold hover:bg-neutral-100 dark:hover:bg-white/5"
+                        >
+                          Save Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleGradeSubmission(sub.id, 'publish')}
+                          className="py-2 rounded-xl bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black text-[11px] font-bold hover:opacity-90"
+                        >
+                          {isGraded ? 'Update Grade' : 'Publish Grade'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleGradeSubmission(sub.id, 'request_resubmission')}
+                          className="py-2 rounded-xl border border-red-200 dark:border-red-900/40 text-red-600 dark:text-red-400 text-[11px] font-bold hover:bg-red-50 dark:hover:bg-red-950/30"
+                        >
+                          Resubmit
+                        </button>
+                      </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5B. SCOPED QUESTION BANK, EXAMS & MANUAL EVALUATION */}
+      {activeTab === 'assessments' && (canGrade || canManageContent) && (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="font-black text-lg text-neutral-900 dark:text-white">
+                {t('প্রশ্ন ব্যাংক, পরীক্ষা ও উত্তরপত্র মূল্যায়ন', 'Question Bank, Exams & Evaluation')}
+              </h3>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                {t(
+                  'আপনার নির্ধারিত বিষয়ের প্রশ্ন তৈরি করুন, পরীক্ষা পরিচালনা করুন এবং লিখিত উত্তর মূল্যায়ন করুন।',
+                  'Contribute scoped Question Bank items, build exams & evaluate pending descriptive attempts.'
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'question_bank', label: t('প্রশ্ন ব্যাংক', `Question Bank (${qbItems.length})`) },
+                { id: 'exams', label: t('পরীক্ষাসমূহ', `Scoped Exams (${scopedExams.length})`) },
+                {
+                  id: 'evaluation',
+                  label: t(
+                    'মূল্যায়ন',
+                    `Evaluation (${examAttempts.filter(a => a.evaluationStatus === 'pending_manual').length})`
+                  )
+                }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAssessSubTab(tab.id as typeof assessSubTab)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                    assessSubTab === tab.id
+                      ? 'bg-[#FF9933] text-black shadow-xs'
+                      : 'bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
               ))}
             </div>
           </div>
+
+          {/* SUB-TAB 1: SCOPED QUESTION BANK */}
+          {assessSubTab === 'question_bank' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 text-xs">
+                <div className="flex flex-wrap gap-2 flex-1">
+                  <input
+                    type="text"
+                    placeholder="Search questions by keyword or chapter..."
+                    value={qbSearch}
+                    onChange={e => setQbSearch(e.target.value)}
+                    className="flex-1 min-w-45 p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  />
+                  <select
+                    value={qbDifficultyFilter}
+                    onChange={e => setQbDifficultyFilter(e.target.value)}
+                    className="p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  >
+                    <option value="all">All Difficulty</option>
+                    {(difficultyLevels.length > 0
+                      ? difficultyLevels
+                      : [
+                          { id: 'd1', code: 'easy', label: 'Easy', labelBn: 'সহজ' },
+                          { id: 'd2', code: 'medium', label: 'Medium', labelBn: 'মাঝারি' },
+                          { id: 'd3', code: 'hard', label: 'Hard', labelBn: 'কঠিন' },
+                          { id: 'd4', code: 'olympiad', label: 'Olympiad / JEE Adv', labelBn: 'অলিম্পিয়াড' }
+                        ]
+                    ).map(d => (
+                      <option key={d.id} value={d.code}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={qbStatusFilter}
+                    onChange={e => setQbStatusFilter(e.target.value)}
+                    className="p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  >
+                    <option value="all">All Status</option>
+                    <option value="published">Published</option>
+                    <option value="in_review">In Review</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (showQbForm) {
+                      resetQbForm();
+                      setShowQbForm(false);
+                    } else {
+                      resetQbForm();
+                      setShowQbForm(true);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold flex items-center gap-1.5 shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{showQbForm ? 'Close' : 'Add Question'}</span>
+                </button>
+              </div>
+
+              {showQbForm && (
+                <form
+                  onSubmit={handleSaveTeacherQuestion}
+                  className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-[#FF9933]/50 space-y-3 text-xs"
+                >
+                  <h4 className="font-black text-sm text-neutral-900 dark:text-white">
+                    {editingQbId ? 'Edit Question Bank Entry' : 'New Question Bank Entry'}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <select
+                      value={qbType}
+                      onChange={e => setQbType(e.target.value as QuestionType)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="mcq">Single-Choice MCQ</option>
+                      <option value="multiple_select">Multi-Select MCQ</option>
+                      <option value="true_false">True / False</option>
+                      <option value="numerical">Numerical</option>
+                      <option value="short_answer">Short / Descriptive</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Subject (e.g. Physics)"
+                      value={qbSubject}
+                      onChange={e => setQbSubject(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <select
+                      value={qbDifficulty}
+                      onChange={e => setQbDifficulty(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="Easy">Easy</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Hard">Hard</option>
+                      <option value="Olympiad / JEE Adv">Olympiad / JEE Adv</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Chapter"
+                      value={qbChapter}
+                      onChange={e => setQbChapter(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Topic"
+                      value={qbTopic}
+                      onChange={e => setQbTopic(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Marks"
+                      value={qbMarks}
+                      onChange={e => setQbMarks(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.25"
+                      placeholder="Negative Marks"
+                      value={qbNegMarks}
+                      onChange={e => setQbNegMarks(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    required
+                    placeholder="Question statement (English)..."
+                    value={qbPrompt}
+                    onChange={e => setQbPrompt(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  />
+                  <textarea
+                    rows={2}
+                    placeholder="প্রশ্ন (বাংলা — ঐচ্ছিক)..."
+                    value={qbPromptBn}
+                    onChange={e => setQbPromptBn(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  />
+
+                  {(qbType === 'mcq' || qbType === 'multiple_select') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {qbOptions.map((opt, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="teacherQbCorrect"
+                            checked={Number(qbCorrectIndex) === idx}
+                            onChange={() => setQbCorrectIndex(String(idx))}
+                            className="accent-[#FF9933]"
+                          />
+                          <input
+                            type="text"
+                            placeholder={`Option ${String.fromCharCode(65 + idx)}`}
+                            value={opt}
+                            onChange={e => {
+                              const next = [...qbOptions];
+                              next[idx] = e.target.value;
+                              setQbOptions(next);
+                            }}
+                            className="flex-1 p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(qbType === 'true_false' || qbType === 'numerical' || qbType === 'short_answer') && (
+                    <input
+                      type="text"
+                      placeholder={
+                        qbType === 'true_false'
+                          ? 'Correct Answer (true or false)'
+                          : qbType === 'numerical'
+                          ? 'Expected Numerical Value (e.g. 9.8)'
+                          : 'Reference Answer / Rubric Key'
+                      }
+                      value={qbCorrectText}
+                      onChange={e => setQbCorrectText(e.target.value)}
+                      className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Hint for Practice Mode (optional)"
+                      value={qbHint}
+                      onChange={e => setQbHint(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Step-by-step Solution / Explanation..."
+                      value={qbExplanation}
+                      onChange={e => setQbExplanation(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetQbForm();
+                        setShowQbForm(false);
+                      }}
+                      className="px-4 py-2 rounded-xl text-neutral-600 dark:text-neutral-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="px-5 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold disabled:opacity-50"
+                    >
+                      {isPrivilegedAdmin ? 'Publish Question' : 'Submit for Review'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {qbLoading ? (
+                <div className="text-center py-8 text-xs text-neutral-500">Loading Question Bank...</div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {qbItems.map(q => (
+                    <div
+                      key={q.id}
+                      className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/40 text-[#FF9933] font-bold uppercase text-[10px]">
+                            {q.type}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 font-bold text-[10px]">
+                            {q.difficulty}
+                          </span>
+                          <span className="text-[10px] text-neutral-500">{q.subject}{q.chapter ? ` · ${q.chapter}` : ''}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            q.status === 'published'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : q.status === 'in_review'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-neutral-200 text-neutral-700'
+                          }`}
+                        >
+                          {q.status}
+                        </span>
+                      </div>
+                      <p className="font-bold text-neutral-900 dark:text-white line-clamp-2">{q.questionTextBn || q.questionText}</p>
+                      <div className="flex items-center justify-between text-[11px] text-neutral-500 tabular-nums pt-1">
+                        <span>+{q.marks} / -{q.negativeMarks || 0} Marks</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingQbId(q.id);
+                            setQbPrompt(q.questionText);
+                            setQbPromptBn(q.questionTextBn || '');
+                            setQbType(q.type);
+                            setQbSubject(q.subject);
+                            setQbChapter(q.chapter || '');
+                            setQbTopic(q.topic || '');
+                            setQbDifficulty(q.difficulty || 'medium');
+                            setQbMarks(String(q.marks));
+                            setQbNegMarks(String(q.negativeMarks || 0));
+                            const optTexts = (q.options || []).map(o => o.text);
+                            setQbOptions([...optTexts, '', '', '', ''].slice(0, 4));
+                            const matchIdx = (q.options || []).findIndex(o => o.id === q.correctOptionId);
+                            setQbCorrectIndex(String(matchIdx >= 0 ? matchIdx : 0));
+                            setQbCorrectText(
+                              q.type === 'true_false'
+                                ? String(q.trueFalseAnswer ?? '')
+                                : q.type === 'numerical'
+                                ? String(q.numericalAnswer ?? '')
+                                : (q.acceptableAnswers || []).join(', ')
+                            );
+                            setQbExplanation(q.explanationEn || q.explanationBn || '');
+                            setQbHint(q.hintEn || '');
+                            setShowQbForm(true);
+                          }}
+                          className="font-bold text-[#FF9933] hover:underline"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SUB-TAB 2: SCOPED EXAMS */}
+          {assessSubTab === 'exams' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
+                <span className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  Manage Scoped Tests & Result Visibility
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (showExamForm) {
+                      resetTeacherExamForm();
+                      setShowExamForm(false);
+                    } else {
+                      resetTeacherExamForm();
+                      setShowExamForm(true);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#FF9933] text-black text-xs font-extrabold flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{showExamForm ? 'Close Form' : 'Create Scoped Exam'}</span>
+                </button>
+              </div>
+
+              {showExamForm && (
+                <form
+                  onSubmit={handleSaveTeacherExam}
+                  className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-[#FF9933]/50 space-y-3 text-xs"
+                >
+                  <h4 className="font-black text-sm text-neutral-900 dark:text-white">
+                    {editingExamId ? 'Edit Exam' : 'Create Exam for Assigned Course / Batch'}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Exam Title (English)"
+                      value={exTitle}
+                      onChange={e => setExTitle(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <input
+                      type="text"
+                      placeholder="পরীক্ষার শিরোনাম (বাংলা)"
+                      value={exTitleBn}
+                      onChange={e => setExTitleBn(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <select
+                      value={exCourseId}
+                      onChange={e => setExCourseId(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="">Course (Optional)</option>
+                      {scopedCourses.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={exBatchId}
+                      onChange={e => setExBatchId(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="">All Batch Students</option>
+                      {scopedBatches.map(b => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={exAssessmentType}
+                      onChange={e => setExAssessmentType(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      {(assessmentTypes.length > 0
+                        ? assessmentTypes
+                        : [
+                            { id: 'chapter_test', code: 'chapter_test', label: 'Chapter Test' },
+                            { id: 'mock_test', code: 'mock_test', label: 'Mock Test' },
+                            { id: 'weekly_quiz', code: 'weekly_quiz', label: 'Weekly Quiz' }
+                          ]
+                      ).map(at => (
+                        <option key={at.id} value={at.code || at.id}>
+                          {at.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Subject"
+                      value={exSubject}
+                      onChange={e => setExSubject(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    <input
+                      type="number"
+                      placeholder="Duration (min)"
+                      value={exDuration}
+                      onChange={e => setExDuration(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Passing %"
+                      value={exPassingScore}
+                      onChange={e => setExPassingScore(e.target.value)}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    />
+                    <select
+                      value={exSelectionMode}
+                      onChange={e => setExSelectionMode(e.target.value as 'manual' | 'random')}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="manual">Manual Pick ({exSelectedBankIds.length})</option>
+                      <option value="random">Random From Bank</option>
+                    </select>
+                    <select
+                      value={exPubMode}
+                      onChange={e => setExPubMode(e.target.value as 'immediate' | 'manual')}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="immediate">Immediate Results</option>
+                      <option value="manual">Manual Result Release</option>
+                    </select>
+                    <select
+                      value={exNav}
+                      onChange={e => setExNav(e.target.value as 'free' | 'sequential')}
+                      className="p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                    >
+                      <option value="free">Free Navigation</option>
+                      <option value="sequential">Sequential Only</option>
+                    </select>
+                  </div>
+
+                  {exSelectionMode === 'random' ? (
+                    <div className="flex items-center gap-3">
+                      <span className="font-bold">Number of Random Questions:</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        value={exRandomCount}
+                        onChange={e => setExRandomCount(e.target.value)}
+                        className="w-24 p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="font-bold text-neutral-700 dark:text-neutral-300">
+                        Select Questions from Question Bank ({exSelectedBankIds.length} selected):
+                      </p>
+                      <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 rounded-2xl bg-neutral-50 dark:bg-neutral-900/50 border border-neutral-200 dark:border-white/10">
+                        {qbItems
+                          .filter(q => q.status === 'published' || !q.archived)
+                          .map(q => {
+                            const checked = exSelectedBankIds.includes(q.id);
+                            return (
+                              <label
+                                key={q.id}
+                                className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${
+                                  checked
+                                    ? 'border-[#FF9933] bg-orange-50/70 dark:bg-orange-950/20'
+                                    : 'border-neutral-200 dark:border-white/10 bg-white dark:bg-[#161616]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setExSelectedBankIds(prev =>
+                                      prev.includes(q.id) ? prev.filter(id => id !== q.id) : [...prev, q.id]
+                                    )
+                                  }
+                                  className="mt-0.5 accent-[#FF9933]"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-bold text-neutral-900 dark:text-white line-clamp-1">
+                                    {q.questionTextBn || q.questionText}
+                                  </p>
+                                  <p className="text-[10px] text-neutral-500">
+                                    {q.type} · {q.difficulty} · {q.marks}m
+                                  </p>
+                                </div>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-4 pt-1">
+                    <label className="flex items-center gap-1.5 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exShuffleQ}
+                        onChange={e => setExShuffleQ(e.target.checked)}
+                        className="accent-[#FF9933]"
+                      />
+                      <span>Shuffle Questions</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exShuffleOpt}
+                        onChange={e => setExShuffleOpt(e.target.checked)}
+                        className="accent-[#FF9933]"
+                      />
+                      <span>Shuffle Options</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exShowExp}
+                        onChange={e => setExShowExp(e.target.checked)}
+                        className="accent-[#FF9933]"
+                      />
+                      <span>Show Solutions After Publish</span>
+                    </label>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetTeacherExamForm();
+                        setShowExamForm(false);
+                      }}
+                      className="px-4 py-2 rounded-xl text-neutral-600 dark:text-neutral-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="px-5 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold"
+                    >
+                      {editingExamId ? 'Update Exam' : 'Save & Publish Exam'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {scopedExams.map(ex => {
+                  const isResultsPublic = !ex.resultStatus || ex.resultStatus === 'published';
+                  return (
+                  <div
+                    key={ex.id}
+                    className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 space-y-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/40 text-[#FF9933] font-bold uppercase text-[10px]">
+                        {ex.assessmentType || 'Exam'} · {ex.questionSelectionMode || 'manual'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          isResultsPublic
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {isResultsPublic ? 'Results Public' : 'Results Pending Release'}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-sm text-neutral-900 dark:text-white">{ex.titleBn || ex.title}</h4>
+                    <p className="text-[11px] text-neutral-500 tabular-nums">
+                      {ex.subject} · {ex.durationMinutes} min · {ex.totalMarks} Marks · {ex.questions.length} Questions
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const publishNext = !isResultsPublic;
+                            await api.publishExamResults(ex.id, publishNext);
+                            triggerToast(
+                              publishNext
+                                ? t('পরীক্ষার ফলাফল প্রকাশিত হয়েছে!', 'Exam results published to students!')
+                                : t('পরীক্ষার ফলাফল লুকানো হয়েছে।', 'Exam results hidden from students.')
+                            );
+                            loadTeacherData();
+                            onRefreshData?.();
+                          } catch (err) {
+                            triggerToast(err instanceof Error ? err.message : 'Failed to update result visibility');
+                          }
+                        }}
+                        className="px-3 py-1 rounded-lg bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black font-bold"
+                      >
+                        {isResultsPublic ? 'Hide Results' : 'Publish Results'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssessSubTab('evaluation');
+                        }}
+                        className="px-3 py-1 rounded-lg border border-neutral-200 dark:border-white/15 font-bold"
+                      >
+                        View Attempts
+                      </button>
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* SUB-TAB 3: MANUAL EXAM EVALUATION QUEUE */}
+          {assessSubTab === 'evaluation' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 text-xs">
+                <span className="font-bold text-neutral-800 dark:text-neutral-200">
+                  Student Exam Attempts & Descriptive Evaluation
+                </span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEvalFilterMode('pending')}
+                    className={`px-3 py-1.5 rounded-lg font-bold ${
+                      evalFilterMode === 'pending'
+                        ? 'bg-[#FF9933] text-black'
+                        : 'bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    Pending Manual ({examAttempts.filter(a => a.evaluationStatus === 'pending_manual').length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEvalFilterMode('all')}
+                    className={`px-3 py-1.5 rounded-lg font-bold ${
+                      evalFilterMode === 'all'
+                        ? 'bg-[#FF9933] text-black'
+                        : 'bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    All Attempts ({examAttempts.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {examAttempts
+                  .filter(a => (evalFilterMode === 'pending' ? a.evaluationStatus === 'pending_manual' : true))
+                  .map(att => (
+                    <div
+                      key={att.id}
+                      className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 space-y-2.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-sm text-neutral-900 dark:text-white">{att.studentName}</p>
+                          <p className="text-[11px] text-neutral-500">{att.examTitle}</p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            att.resultStatus === 'published'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : att.evaluationStatus === 'pending_manual'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-sky-100 text-sky-800'
+                          }`}
+                        >
+                          {att.evaluationStatus === 'pending_manual'
+                            ? 'Needs Manual Grading'
+                            : att.resultStatus || 'published'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-4 text-[11px] text-neutral-600 dark:text-neutral-300 tabular-nums">
+                        <span>Score: <strong>{att.score}/{att.totalMarks}</strong> ({att.percentage}%)</span>
+                        <span>Correct: <strong>{att.correctCount}</strong> · Wrong: <strong>{att.incorrectCount}</strong></span>
+                      </div>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openAttemptEvaluator(att)}
+                          className="px-3 py-1.5 rounded-xl bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black font-bold"
+                        >
+                          Evaluate Responses
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const nextPub = att.resultStatus !== 'published';
+                              await api.publishAttemptResult(att.id, nextPub);
+                              triggerToast(nextPub ? 'Attempt result published!' : 'Attempt result hidden.');
+                              loadTeacherData();
+                            } catch (err) {
+                              triggerToast(err instanceof Error ? err.message : 'Action failed');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-white/15 font-bold"
+                        >
+                          {att.resultStatus === 'published' ? 'Hide Result' : 'Publish Result'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+
+              {evalAttempt && (
+                <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+                  <div className="bg-white dark:bg-[#161616] rounded-3xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-6 space-y-4 border border-neutral-200 dark:border-white/10 text-xs">
+                    <div className="flex items-center justify-between border-b border-neutral-100 dark:border-white/10 pb-3">
+                      <div>
+                        <h4 className="font-black text-base text-neutral-900 dark:text-white">
+                          Evaluate: {evalAttempt.studentName}
+                        </h4>
+                        <p className="text-[11px] text-neutral-500">{evalAttempt.examTitle}</p>
+                      </div>
+                      <button onClick={() => setEvalAttempt(null)} className="font-bold text-neutral-400 hover:text-black dark:hover:text-white">
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="space-y-3">
+                      {(evalAttempt.questionSnapshots || []).map((q, idx) => {
+                        const studentAns = evalAttempt.answers?.[q.id];
+                        return (
+                          <div
+                            key={q.id}
+                            className="p-3.5 rounded-2xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-white/10 space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-[#FF9933] uppercase text-[10px]">
+                                Q{idx + 1} · {q.type} · Max {q.marks} Marks
+                              </span>
+                            </div>
+                            <p className="font-bold text-neutral-900 dark:text-white">{q.questionTextBn || q.questionText}</p>
+                            <p className="text-neutral-700 dark:text-neutral-300 p-2 rounded-xl bg-white dark:bg-[#161616] border border-neutral-200 dark:border-white/10">
+                              <span className="font-bold text-neutral-500">Student Answer: </span>
+                              {studentAns !== undefined && studentAns !== null && studentAns !== ''
+                                ? Array.isArray(studentAns)
+                                  ? studentAns
+                                      .map(id => q.options?.find(o => o.id === String(id))?.text || String(id))
+                                      .join(', ')
+                                  : q.type === 'mcq' && q.options
+                                  ? `${q.options.find(o => o.id === String(studentAns))?.text ?? studentAns}`
+                                  : String(studentAns)
+                                : 'No answer submitted'}
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="number"
+                                min="0"
+                                max={q.marks}
+                                step="0.5"
+                                placeholder={`Marks (0–${q.marks})`}
+                                value={evalMarksMap[q.id] ?? ''}
+                                onChange={e => setEvalMarksMap(prev => ({ ...prev, [q.id]: e.target.value }))}
+                                className="p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Evaluator comment / rubric note"
+                                value={evalFeedbackMap[q.id] ?? ''}
+                                onChange={e => setEvalFeedbackMap(prev => ({ ...prev, [q.id]: e.target.value }))}
+                                className="sm:col-span-2 p-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100 dark:border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => handleSaveExamEvaluation(false)}
+                        disabled={isSubmitting}
+                        className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-white/15 font-bold"
+                      >
+                        Save Draft Marks
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveExamEvaluation(true)}
+                        disabled={isSubmitting}
+                        className="px-5 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold"
+                      >
+                        Finalize Evaluation
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {/* 6. PERFORMANCE ANALYTICS & EXAM RESULTS */}
       {activeTab === 'analytics' && canViewAnalytics && (
         <div className="space-y-6">
-          <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="font-black text-lg text-neutral-900 dark:text-white">
-                {t('শিক্ষার্থী পারফরম্যান্স ও পরীক্ষার ফলাফল', 'Student Performance & Exam Analytics')}
-              </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                {t(
-                  'সিলেবাস অগ্রগতি, পরীক্ষা নম্বর, অ্যাসাইনমেন্ট ও উপস্থিতির সমন্বিত প্রতিবেদন।',
-                  'Aggregated course progress, exam scores, assignment completion & attendance from central backend.'
-                )}
-              </p>
+          <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-black text-lg text-neutral-900 dark:text-white">
+                  {t('শিক্ষার্থী অগ্রগতি ও পারফরম্যান্স বিশ্লেষণ', 'Student Progress & Class Analytics')}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {t(
+                    'আপনার নির্ধারিত ব্যাচ ও কোর্সের লাইভ পাঠ অগ্রগতি, পরীক্ষা, অ্যাসাইনমেন্ট ও অনুশীলনের পরিসংখ্যান।',
+                    'Real-time progress, published exam metrics, assignments, practice & attendance scoped to your classes.'
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadTeacherAnalytics}
+                  disabled={loadingTeacherAnalytics}
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-neutral-50 dark:bg-neutral-900 text-xs font-bold text-neutral-700 dark:text-neutral-200 hover:border-[#FF9933] flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingTeacherAnalytics ? 'animate-spin' : ''}`} />
+                  <span>{t('রিফ্রেশ', 'Refresh')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingAnalyticsCsv}
+                  onClick={async () => {
+                    setExportingAnalyticsCsv(true);
+                    try {
+                      await api.downloadAnalyticsCsv('teacher', {
+                        programId: analyticsProgramFilter,
+                        courseId: analyticsCourseFilter,
+                        batchId: perfBatchFilter || 'all',
+                        activityFilter: analyticsActivityFilter,
+                        search: analyticsSearch.trim() || undefined,
+                        range: analyticsRange,
+                        tz: teacherTz
+                      });
+                      triggerToast(t('CSV রিপোর্ট ডাউনলোড সম্পন্ন হয়েছে।', 'Analytics CSV exported.'));
+                    } catch (err) {
+                      setAnalyticsError(err instanceof Error ? err.message : 'Export failed');
+                    } finally {
+                      setExportingAnalyticsCsv(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#FF9933] text-black text-xs font-black hover:bg-[#ffaa55] flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingAnalyticsCsv ? t('ডাউনলোড হচ্ছে...', 'Exporting...') : t('CSV ডাউনলোড', 'Export CSV')}</span>
+                </button>
+              </div>
             </div>
-            <select
-              value={perfBatchFilter}
-              onChange={e => setPerfBatchFilter(e.target.value)}
-              className="px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900 text-xs font-bold"
-            >
-              <option value="">All Assigned Batches</option>
-              {scopedBatches.filter(b => !b.archived).map(b => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+              <select
+                value={analyticsProgramFilter}
+                onChange={e => setAnalyticsProgramFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 font-semibold"
+              >
+                <option value="all">{t('সকল প্রোগ্রাম', 'All Programs')}</option>
+                {analyticsPrograms.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={analyticsCourseFilter}
+                onChange={e => setAnalyticsCourseFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 font-semibold"
+              >
+                <option value="all">{t('সকল কোর্স', 'All Assigned Courses')}</option>
+                {scopedCourses.map(c => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={perfBatchFilter}
+                onChange={e => setPerfBatchFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 font-semibold"
+              >
+                <option value="">{t('সকল ব্যাচ', 'All Assigned Batches')}</option>
+                {scopedBatches
+                  .filter(b => !b.archived)
+                  .map(b => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+              </select>
+
+              <select
+                value={analyticsRange}
+                onChange={e => setAnalyticsRange(e.target.value as typeof analyticsRange)}
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 font-semibold"
+              >
+                <option value="today">{t('আজ', 'Today')}</option>
+                <option value="7d">{t('গত ৭ দিন', 'Last 7 Days')}</option>
+                <option value="30d">{t('গত ৩০ দিন', 'Last 30 Days')}</option>
+                <option value="this_month">{t('এই মাস', 'This Month')}</option>
+                <option value="all">{t('সর্বকাল', 'All Time')}</option>
+              </select>
+
+              <select
+                value={analyticsActivityFilter}
+                onChange={e => setAnalyticsActivityFilter(e.target.value as typeof analyticsActivityFilter)}
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 font-semibold"
+              >
+                <option value="all">{t('সকল স্ট্যাটাস', 'All Activity States')}</option>
+                <option value="active_learning">{t('সক্রিয় শিক্ষার্থী', 'Active Learning')}</option>
+                <option value="completed_recent">{t('সম্প্রতি সম্পন্ন', 'Completed Recently')}</option>
+                <option value="assessment_pending">{t('মূল্যায়ন অপেক্ষমাণ', 'Assessment Pending')}</option>
+                <option value="no_recent_activity">{t('সাম্প্রতিক সক্রিয়তা নেই', 'No Recent Activity')}</option>
+              </select>
+
+              <input
+                type="text"
+                value={analyticsSearch}
+                onChange={e => setAnalyticsSearch(e.target.value)}
+                placeholder={t('শিক্ষার্থী খুঁজুন...', 'Search student...')}
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-white/15 bg-white dark:bg-neutral-900 font-semibold"
+              />
+            </div>
+
+            {analyticsError && (
+              <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs font-semibold text-red-700 dark:text-red-300">
+                {analyticsError}
+              </div>
+            )}
           </div>
 
-          {performanceReport && (() => {
-            const perfStudents = performanceReport.students || [];
-            const avgCourseProgressPct =
-              perfStudents.length > 0
-                ? Math.round(perfStudents.reduce((acc, s) => acc + s.courseProgressPercent, 0) / perfStudents.length)
-                : 0;
-            const examScores = perfStudents.map(s => s.avgExamScore).filter((v): v is number => v !== null);
-            const avgExamScorePct =
-              examScores.length > 0 ? Math.round(examScores.reduce((acc, v) => acc + v, 0) / examScores.length) : null;
-            const totalSub = perfStudents.reduce((acc, s) => acc + s.assignmentsSubmitted, 0);
-            const totalAsg = perfStudents.reduce((acc, s) => acc + s.assignmentsTotal, 0);
-            const assignmentCompletionPct = totalAsg > 0 ? Math.round((totalSub / totalAsg) * 100) : null;
-            const attRates = perfStudents.map(s => s.attendanceRate).filter((v): v is number => v !== null);
-            const avgAttendancePct =
-              attRates.length > 0 ? Math.round(attRates.reduce((acc, v) => acc + v, 0) / attRates.length) : null;
+          {teacherAnalytics && (
+            <>
+              {/* Neutral Status Banner */}
+              <div className="bg-neutral-50 dark:bg-neutral-900/60 px-4 py-3 rounded-2xl border border-neutral-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-neutral-700 dark:text-neutral-200">
+                  {teacherAnalytics.statusMessage}
+                </span>
+                <span className="text-[11px] text-neutral-500 tabular-nums">
+                  {teacherAnalytics.timezone} · {new Date(teacherAnalytics.generatedAt).toLocaleTimeString()}
+                </span>
+              </div>
 
-            return (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
-                    <p className="text-[11px] text-neutral-500">Students Tracked</p>
-                    <p className="text-xl font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
-                      {perfStudents.length}
+              {/* KPI Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
+                  <p className="text-[11px] text-neutral-500">{t('মোট শিক্ষার্থী', 'Students Tracked')}</p>
+                  <p className="text-xl font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
+                    {teacherAnalytics.summary.studentsCount}
+                  </p>
+                  <p className="text-[11px] text-neutral-500 tabular-nums mt-1">
+                    {teacherAnalytics.summary.activeStudentsCount} active · {teacherAnalytics.summary.inactiveStudentsCount} no recent activity
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
+                  <p className="text-[11px] text-neutral-500">{t('গড় কোর্স অগ্রগতি', 'Avg Course Progress')}</p>
+                  <p className="text-xl font-black text-[#FF9933] tabular-nums mt-0.5">
+                    {teacherAnalytics.summary.avgCourseProgressPct !== null
+                      ? `${teacherAnalytics.summary.avgCourseProgressPct}%`
+                      : '—'}
+                  </p>
+                  <p className="text-[11px] text-neutral-500 tabular-nums mt-1">
+                    {teacherAnalytics.summary.lessonsCompletedCount} lessons · {teacherAnalytics.summary.recordingsWatchedCount} recordings
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
+                  <p className="text-[11px] text-neutral-500">{t('প্রকাশিত পরীক্ষার গড়', 'Avg Published Exam')}</p>
+                  <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+                    {teacherAnalytics.summary.avgExamScorePct !== null
+                      ? `${teacherAnalytics.summary.avgExamScorePct}%`
+                      : '—'}
+                  </p>
+                  <p className="text-[11px] text-neutral-500 tabular-nums mt-1">
+                    {teacherAnalytics.summary.practiceSubmissionsCount} practice checks
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
+                  <p className="text-[11px] text-neutral-500">{t('অ্যাসাইনমেন্ট সম্পন্ন', 'Assignment Completion')}</p>
+                  <p className="text-xl font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
+                    {teacherAnalytics.summary.assignmentCompletionPct !== null
+                      ? `${teacherAnalytics.summary.assignmentCompletionPct}%`
+                      : '—'}
+                  </p>
+                  <p className="text-[11px] text-neutral-500 tabular-nums mt-1">
+                    {teacherAnalytics.summary.pendingEvaluationsCount} pending evaluation
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
+                  <p className="text-[11px] text-neutral-500">{t('গড় উপস্থিতি', 'Avg Attendance')}</p>
+                  <p className="text-xl font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
+                    {teacherAnalytics.summary.avgAttendancePct !== null
+                      ? `${teacherAnalytics.summary.avgAttendancePct}%`
+                      : '—'}
+                  </p>
+                  <p className="text-[11px] text-neutral-500 mt-1">
+                    {t('লাইভ ও ব্যাচ সেশন', 'Live & batch sessions')}
+                  </p>
+                </div>
+              </div>
+
+              {/* Batch Overview Cards */}
+              {teacherAnalytics.batchOverview.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {teacherAnalytics.batchOverview.map(bc => (
+                    <div
+                      key={bc.batchId}
+                      className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 text-xs space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-neutral-900 dark:text-white">{bc.batchName}</p>
+                          {bc.courseTitle && <p className="text-[11px] text-neutral-500">{bc.courseTitle}</p>}
+                        </div>
+                        <span className="text-[11px] font-bold text-neutral-500 tabular-nums shrink-0">
+                          {bc.activeCount}/{bc.studentCount} active
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
+                        <span>
+                          Progress: <strong className="text-[#FF9933]">{bc.avgCourseProgressPct}%</strong>
+                        </span>
+                        <span>
+                          Exam Avg: <strong className="text-emerald-600 dark:text-emerald-400">{bc.avgExamScorePct !== null ? `${bc.avgExamScorePct}%` : '—'}</strong>
+                        </span>
+                        <span>
+                          Assignments: <strong className="text-neutral-900 dark:text-white">{bc.assignmentCompletionPct !== null ? `${bc.assignmentCompletionPct}%` : '—'}</strong>
+                        </span>
+                        <span>
+                          Attendance: <strong className="text-neutral-900 dark:text-white">{bc.avgAttendancePct !== null ? `${bc.avgAttendancePct}%` : '—'}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Score Distribution, Topic Analytics, Most Attempted Questions & Activity Summary */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 space-y-3">
+                  <h4 className="font-black text-sm text-neutral-900 dark:text-white">
+                    {t('পরীক্ষার নম্বর বিন্যাস', 'Published Exam Score Distribution')}
+                  </h4>
+                  {teacherAnalytics.scoreDistribution.every(d => d.count === 0) ? (
+                    <p className="text-xs text-neutral-500">
+                      {t('এখনও কোনো প্রকাশিত পরীক্ষার নম্বর নেই।', 'No published exam scores in this range yet.')}
                     </p>
-                  </div>
-                  <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
-                    <p className="text-[11px] text-neutral-500">Avg Course Progress</p>
-                    <p className="text-xl font-black text-[#FF9933] tabular-nums mt-0.5">
-                      {avgCourseProgressPct}%
-                    </p>
-                  </div>
-                  <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
-                    <p className="text-[11px] text-neutral-500">Avg Exam Score</p>
-                    <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
-                      {avgExamScorePct !== null ? `${avgExamScorePct}%` : '—'}
-                    </p>
-                  </div>
-                  <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
-                    <p className="text-[11px] text-neutral-500">Assignment Completion</p>
-                    <p className="text-xl font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
-                      {assignmentCompletionPct !== null ? `${assignmentCompletionPct}%` : '—'}
-                    </p>
-                  </div>
-                  <div className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10">
-                    <p className="text-[11px] text-neutral-500">Avg Attendance</p>
-                    <p className="text-xl font-black text-neutral-900 dark:text-white tabular-nums mt-0.5">
-                      {avgAttendancePct !== null ? `${avgAttendancePct}%` : '—'}
-                    </p>
-                  </div>
+                  ) : (
+                    <div className="space-y-2.5 text-xs">
+                      {(() => {
+                        const maxBucket = Math.max(1, ...teacherAnalytics.scoreDistribution.map(d => d.count));
+                        return teacherAnalytics.scoreDistribution.map(bucket => (
+                          <div key={bucket.label} className="space-y-1">
+                            <div className="flex justify-between font-semibold tabular-nums">
+                              <span className="text-neutral-700 dark:text-neutral-300">{bucket.label}</span>
+                              <span className="text-neutral-900 dark:text-white">{bucket.count}</span>
+                            </div>
+                            <div className="h-2 bg-neutral-100 dark:bg-neutral-800 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#FF9933] rounded-full"
+                                style={{ width: `${Math.round((bucket.count / maxBucket) * 100)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ));
+                      })()}
+                    </div>
+                  )}
                 </div>
 
-                {(performanceReport.batchComparisons || []).length > 0 && (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    {performanceReport.batchComparisons.map(bc => (
-                      <div
-                        key={bc.batchId}
-                        className="bg-white dark:bg-[#161616] p-4 rounded-2xl border border-neutral-200 dark:border-white/10 text-xs space-y-1.5"
-                      >
-                        <p className="font-bold text-neutral-900 dark:text-white truncate">{bc.batchName}</p>
-                        <div className="flex flex-wrap gap-3 text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
-                          <span>Students: <strong className="text-neutral-900 dark:text-white">{bc.studentCount}</strong></span>
-                          <span>Progress: <strong className="text-[#FF9933]">{bc.avgCourseProgress}%</strong></span>
-                          <span>Exam: <strong className="text-emerald-600">{bc.avgExamScore !== null ? `${bc.avgExamScore}%` : '—'}</strong></span>
-                          <span>Att: <strong>{bc.avgAttendanceRate !== null ? `${bc.avgAttendanceRate}%` : '—'}</strong></span>
+                <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 space-y-3">
+                  <h4 className="font-black text-sm text-neutral-900 dark:text-white">
+                    {t('টপিকভিত্তিক অনুশীলন ও নির্ভুলতা', 'Topic Analytics')}
+                  </h4>
+                  {teacherAnalytics.topicAnalytics.length === 0 ? (
+                    <p className="text-xs text-neutral-500">
+                      {t('এখনও টপিকভিত্তিক অনুশীলনের ডেটা নেই।', 'No topic-level practice or assessment attempts yet.')}
+                    </p>
+                  ) : (
+                    <div className="space-y-2 text-xs max-h-56 overflow-y-auto pr-1">
+                      {teacherAnalytics.topicAnalytics.map(item => (
+                        <div
+                          key={item.topic}
+                          className="flex items-center justify-between gap-3 py-1.5 border-b border-neutral-100 dark:border-white/5 last:border-0"
+                        >
+                          <span className="font-semibold text-neutral-800 dark:text-neutral-200 truncate">{item.topic}</span>
+                          <span className="tabular-nums text-neutral-500 shrink-0">
+                            {item.attemptedCount} attempts ·{' '}
+                            <strong className="text-neutral-900 dark:text-white">
+                              {item.accuracyPct !== null ? `${item.accuracyPct}%` : '—'}
+                            </strong>
+                          </span>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-                {/* Per-student breakdown table */}
-                <div className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs">
-                  <div className="p-4 border-b border-neutral-100 dark:border-white/10 font-black text-sm text-neutral-900 dark:text-white">
-                    Per-Student Progress & Performance ({perfStudents.length})
+                <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 space-y-3">
+                  <h4 className="font-black text-sm text-neutral-900 dark:text-white">
+                    {t('সর্বাধিক অনুশীলিত প্রশ্ন', 'Question Performance')}
+                  </h4>
+                  {teacherAnalytics.questionPerformance.length === 0 ? (
+                    <p className="text-xs text-neutral-500">
+                      {t('এখনও প্রশ্নের ডেটা নেই।', 'No question attempt data in this range yet.')}
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 text-xs max-h-56 overflow-y-auto pr-1">
+                      {teacherAnalytics.questionPerformance.map(q => (
+                        <div key={q.questionId} className="space-y-0.5 pb-2 border-b border-neutral-100 dark:border-white/5 last:border-0">
+                          <p className="font-semibold text-neutral-800 dark:text-neutral-200 line-clamp-1">{q.questionText}</p>
+                          <p className="text-[11px] text-neutral-500 tabular-nums">
+                            {q.topic} · {q.attempts} attempts · Accuracy:{' '}
+                            <strong className="text-emerald-600 dark:text-emerald-400">{q.accuracyPct}%</strong>
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white dark:bg-[#161616] p-5 rounded-3xl border border-neutral-200 dark:border-white/10 space-y-3">
+                  <h4 className="font-black text-sm text-neutral-900 dark:text-white">
+                    {t('শিক্ষণ কার্যক্রম সারসংক্ষেপ', 'Learning Activity Summary')}
+                  </h4>
+                  {teacherAnalytics.activitySummary.length === 0 ? (
+                    <p className="text-xs text-neutral-500">
+                      {t('এই সময়সীমায় কোনো শিক্ষণ কার্যক্রম নথিভুক্ত হয়নি।', 'No learning activity events recorded in this date range.')}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      {teacherAnalytics.activitySummary.map(ev => (
+                        <div
+                          key={ev.eventType}
+                          className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-white/10 flex items-center justify-between gap-2"
+                        >
+                          <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 truncate">
+                            {ev.eventType.replace(/_/g, ' ')}
+                          </span>
+                          <span className="font-black tabular-nums text-neutral-900 dark:text-white">{ev.count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Per-student breakdown table */}
+              <div className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs">
+                <div className="p-4 border-b border-neutral-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-sm text-neutral-900 dark:text-white">
+                    {t('শিক্ষার্থীভিত্তিক অগ্রগতি ও মূল্যায়ন', 'Per-Student Progress & Performance')} ({teacherAnalytics.students.length})
+                  </span>
+                  <span className="text-[11px] text-neutral-500">
+                    {t('নিরপেক্ষ অবস্থা প্রদর্শিত হচ্ছে', 'Neutral factual activity states')}
+                  </span>
+                </div>
+                {teacherAnalytics.students.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-neutral-500">
+                    {t('নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।', 'No students match the selected filters.')}
                   </div>
+                ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-neutral-50 dark:bg-neutral-900 border-b border-neutral-200 dark:border-white/10 text-neutral-500 uppercase font-bold text-[10px]">
                         <tr>
                           <th className="px-4 py-3">Student</th>
                           <th className="px-4 py-3">Batch</th>
+                          <th className="px-4 py-3">Activity Status</th>
                           <th className="px-4 py-3">Course Progress</th>
-                          <th className="px-4 py-3">Exam Avg</th>
+                          <th className="px-4 py-3">Exam Status</th>
                           <th className="px-4 py-3">Assignments</th>
+                          <th className="px-4 py-3">Practice</th>
                           <th className="px-4 py-3">Attendance</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-neutral-100 dark:divide-white/10">
-                        {perfStudents.map(st => (
-                          <tr key={st.studentId}>
-                            <td className="px-4 py-3 font-bold text-neutral-900 dark:text-white">
-                              {st.studentName}
-                            </td>
-                            <td className="px-4 py-3 text-neutral-600 dark:text-neutral-300">{st.batchName || '—'}</td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-2">
-                                <div className="w-20 h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
-                                  <div
-                                    className="h-full bg-[#FF9933] rounded-full"
-                                    style={{ width: `${st.courseProgressPercent}%` }}
-                                  />
-                                </div>
-                                <span className="font-bold tabular-nums text-neutral-800 dark:text-neutral-200">
-                                  {st.courseProgressPercent}% ({st.completedLessons}/{st.totalLessons})
+                        {teacherAnalytics.students.map(st => {
+                          const stateDisplay =
+                            st.activityState === 'active_learning'
+                              ? 'Active learning activity'
+                              : st.activityState === 'completed_recent'
+                              ? 'Completed recent lessons'
+                              : st.activityState === 'assessment_pending'
+                              ? 'Assessment pending'
+                              : 'No recent activity';
+                          const stateBadgeClass =
+                            st.activityState === 'completed_recent' || st.activityState === 'active_learning'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-900/50'
+                              : st.activityState === 'assessment_pending'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-900/50'
+                              : 'bg-neutral-100 text-neutral-600 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:border-white/10';
+                          return (
+                            <tr key={st.studentId}>
+                              <td className="px-4 py-3">
+                                <p className="font-bold text-neutral-900 dark:text-white">{st.studentName}</p>
+                                {st.lastActivityAt && (
+                                  <p className="text-[10px] text-neutral-500 tabular-nums">
+                                    Last active: {new Date(st.lastActivityAt).toLocaleDateString()}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-neutral-600 dark:text-neutral-300">{st.batchName || '—'}</td>
+                              <td className="px-4 py-3">
+                                <span className={`inline-block px-2 py-0.5 rounded-lg border text-[10px] font-bold ${stateBadgeClass}`}>
+                                  {stateDisplay}
                                 </span>
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                              {st.avgExamScore !== null
-                                ? `${st.avgExamScore}% (${st.examAttemptsCount})`
-                                : '—'}
-                            </td>
-                            <td className="px-4 py-3 tabular-nums text-neutral-700 dark:text-neutral-300">
-                              {st.assignmentsSubmitted}/{st.assignmentsTotal}
-                            </td>
-                            <td className="px-4 py-3 font-bold tabular-nums text-neutral-900 dark:text-white">
-                              {st.attendanceRate !== null ? `${st.attendanceRate}%` : '—'}
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-16 h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
+                                    <div
+                                      className="h-full bg-[#FF9933] rounded-full"
+                                      style={{ width: `${st.courseProgressPercent}%` }}
+                                    />
+                                  </div>
+                                  <span className="font-bold tabular-nums text-neutral-800 dark:text-neutral-200">
+                                    {st.courseProgressPercent}% ({st.completedLessons}/{st.totalLessons})
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 font-bold tabular-nums">
+                                <span className={st.avgExamScore !== null ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-500'}>
+                                  {st.avgExamScore !== null
+                                    ? `${st.avgExamScore}% (${st.examAttemptsCount})`
+                                    : st.examStateLabel}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 tabular-nums text-neutral-700 dark:text-neutral-300">
+                                {st.assignmentsTotal > 0
+                                  ? `${st.assignmentsSubmitted}/${st.assignmentsTotal} · ${st.assignmentStateLabel}`
+                                  : st.assignmentStateLabel}
+                              </td>
+                              <td className="px-4 py-3 tabular-nums text-neutral-700 dark:text-neutral-300">
+                                {st.practiceAttemptedCount > 0
+                                  ? `${st.practiceAttemptedCount} (${st.practiceAccuracyPct !== null ? `${st.practiceAccuracyPct}%` : '—'})`
+                                  : 'No practice data yet'}
+                              </td>
+                              <td className="px-4 py-3 font-bold tabular-nums text-neutral-900 dark:text-white">
+                                {st.attendanceRate !== null ? `${st.attendanceRate}%` : '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
-                </div>
-              </>
-            );
-          })()}
+                )}
+              </div>
+            </>
+          )}
 
           {/* Exam Attempts Breakdown */}
           <div className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs">
@@ -3687,7 +5889,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                       </td>
                       <td className="px-4 py-3.5">
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
                             att.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
                           }`}
                         >
@@ -3904,6 +6106,25 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         </div>
       )}
 
+      {/* 7B. DEDICATED TEACHER ANNOUNCEMENTS & CLASS NOTICES */}
+      {activeTab === 'announcements' && (
+        <TeacherAnnouncementsTab
+          scopedBatches={scopedBatches}
+          scopedCourses={scopedCourses}
+          scopedLiveClasses={scopedLiveClasses}
+          studentOptions={(performanceReport?.students || []).map(s => ({
+            id: s.studentId,
+            name: s.studentName
+          }))}
+          notifications={scopedAnnouncements}
+          onRefresh={() => {
+            loadTeacherData();
+            onRefreshData?.();
+          }}
+          onToast={triggerToast}
+        />
+      )}
+
       {/* 8. RECORDED LECTURES */}
       {activeTab === 'recordings' && (
         <div className="space-y-4">
@@ -3931,79 +6152,102 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {scopedRecordedClasses.map(rc => (
-              <div
-                key={rc.id}
-                className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs flex flex-col justify-between"
-              >
-                <div className="relative aspect-video bg-gradient-to-br from-neutral-900 via-neutral-800 to-black">
-                  {rc.thumbnail ? (
-                    <img src={rc.thumbnail} alt={rc.title} className="w-full h-full object-cover opacity-80" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#FF9933]/30">
-                      <Video className="w-12 h-12" />
+            {scopedRecordedClasses.map(rc => {
+              const rStatus: RecordingWorkflowStatus = rc.recordingStatus || 'published';
+              return (
+                <div
+                  key={rc.id}
+                  className="bg-white dark:bg-[#161616] rounded-3xl border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs flex flex-col justify-between"
+                >
+                  <div className="relative aspect-video bg-gradient-to-br from-neutral-900 via-neutral-800 to-black">
+                    {rc.thumbnail ? (
+                      <img src={rc.thumbnail} alt={rc.title} referrerPolicy="no-referrer" className="w-full h-full object-cover opacity-80" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[#FF9933]/30">
+                        <Video className="w-12 h-12" />
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-full bg-[#FF9933] text-black flex items-center justify-center font-bold shadow-md">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </div>
                     </div>
-                  )}
-                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                    <div className="w-10 h-10 rounded-full bg-[#FF9933] text-black flex items-center justify-center font-bold shadow-md">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </div>
-                  </div>
-                  <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-mono tabular-nums px-2 py-0.5 rounded">
-                    {rc.durationMinutes} mins
-                  </span>
-                </div>
-
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF9933] bg-orange-50 dark:bg-orange-950/40 px-2 py-0.5 rounded-md">
-                      {rc.chapter}
+                    <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-mono tabular-nums px-2 py-0.5 rounded">
+                      {rc.durationMinutes} mins
                     </span>
-                    <h4 className="font-bold text-sm text-neutral-900 dark:text-white mt-1 line-clamp-2">
-                      {rc.titleBn || rc.title}
-                    </h4>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">{rc.summaryBn}</p>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-neutral-100 dark:border-white/10 text-xs">
-                    <span className="text-neutral-400 text-[11px] tabular-nums">{rc.views} Views</span>
-                    {canManageContent &&
-                      (confirmDeleteKey === `rec:${rc.id}` ? (
-                        <div className="flex items-center gap-1">
+                  <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-[#FF9933] truncate">{rc.chapter}</span>
+                        <span className="font-bold uppercase text-neutral-500">{rStatus}</span>
+                      </div>
+                      <h4 className="font-bold text-sm text-neutral-900 dark:text-white mt-1 line-clamp-2">
+                        {rc.titleBn || rc.title}
+                      </h4>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">{rc.summaryBn}</p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-neutral-100 dark:border-white/10 text-xs">
+                      <span className="text-neutral-400 text-[11px] tabular-nums">{rc.views} Views</span>
+                      <div className="flex items-center gap-1.5">
+                        {canManageContent && rStatus === 'draft' && (
                           <button
+                            type="button"
                             onClick={async () => {
                               try {
-                                await api.deleteRecordedClass(rc.id);
-                                setConfirmDeleteKey(null);
-                                triggerToast(t('রেকর্ডিং মুছে ফেলা হয়েছে।', 'Recording deleted.'));
+                                await api.transitionRecordingWorkflow(rc.id, { status: 'submitted' });
+                                triggerToast(t('অনুমোদনের জন্য জমা দেওয়া হয়েছে।', 'Submitted for review.'));
                                 onRefreshData?.();
                               } catch (err) {
-                                triggerToast(err instanceof Error ? err.message : 'Delete failed');
+                                triggerToast(err instanceof Error ? err.message : 'Submit failed');
                               }
                             }}
-                            className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold"
+                            className="px-2 py-1 rounded-lg bg-orange-50 dark:bg-[#FF9933]/15 text-[#FF9933] text-[11px] font-bold"
                           >
-                            {t('নিশ্চিত?', 'Confirm?')}
+                            Submit
                           </button>
-                          <button
-                            onClick={() => setConfirmDeleteKey(null)}
-                            className="px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-700 text-[10px] font-bold"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setConfirmDeleteKey(`rec:${rc.id}`)}
-                          className="text-neutral-400 hover:text-red-600 transition-colors p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      ))}
+                        )}
+                        {canManageContent &&
+                          (confirmDeleteKey === `rec:${rc.id}` ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={async () => {
+                                  try {
+                                    await api.deleteRecordedClass(rc.id);
+                                    setConfirmDeleteKey(null);
+                                    triggerToast(t('রেকর্ডিং মুছে ফেলা হয়েছে।', 'Recording deleted.'));
+                                    onRefreshData?.();
+                                  } catch (err) {
+                                    triggerToast(err instanceof Error ? err.message : 'Delete failed');
+                                  }
+                                }}
+                                className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold"
+                              >
+                                {t('নিশ্চিত?', 'Confirm?')}
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-700 text-[10px] font-bold"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmDeleteKey(`rec:${rc.id}`)}
+                              className="text-neutral-400 hover:text-red-600 transition-colors p-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -4091,6 +6335,13 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* 9b. PHYSICS TOOLKIT REFERENCE & PREVIEW */}
+      {activeTab === 'toolkit' && (
+        <div className="space-y-4">
+          <PhysicsTools />
         </div>
       )}
 
@@ -4265,6 +6516,156 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
         </div>
       )}
 
+      {/* DETAIL MODAL */}
+      {detailLiveClass && (
+        <LiveClassDetailModal
+          liveClassId={detailLiveClass.id}
+          initialClass={detailLiveClass}
+          batches={scopedBatches}
+          courses={scopedCourses}
+          timezone={teacherTz}
+          showHistory
+          isStaff
+          onClose={() => setDetailLiveClass(null)}
+          onUpdated={() => {
+            loadTeacherData();
+            onRefreshData?.();
+          }}
+        />
+      )}
+
+      {/* RESCHEDULE MODAL */}
+      {rescheduleTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#161616] rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-neutral-200 dark:border-white/10">
+            <h3 className="font-black text-base text-neutral-900 dark:text-white">
+              {t('ক্লাসের সময় পরিবর্তন করুন', 'Reschedule Live Class')}
+            </h3>
+            {rescheduleConflicts.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>Schedule Conflict Detected:</span>
+                </p>
+                {rescheduleConflicts.map((w, i) => (
+                  <p key={i}>• {w.message}</p>
+                ))}
+              </div>
+            )}
+            <form onSubmit={handleTeacherReschedule} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-bold">Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={rescheduleDate}
+                    onChange={e => setRescheduleDate(e.target.value)}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold">Time ({teacherTz})</label>
+                  <input
+                    type="time"
+                    required
+                    value={rescheduleTime}
+                    onChange={e => setRescheduleTime(e.target.value)}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="font-bold">Duration (mins)</label>
+                <input
+                  type="number"
+                  value={rescheduleDuration}
+                  onChange={e => setRescheduleDuration(e.target.value)}
+                  className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900 tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="font-bold">Reason for Reschedule</label>
+                <input
+                  type="text"
+                  value={rescheduleReason}
+                  onChange={e => setRescheduleReason(e.target.value)}
+                  placeholder="Optional reason for students..."
+                  className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setRescheduleTarget(null)} className="px-4 py-2 rounded-xl text-neutral-500">
+                  Cancel
+                </button>
+                <button type="submit" disabled={isSubmitting} className="px-4 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold">
+                  Save Reschedule
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CANCEL MODAL */}
+      {cancelTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#161616] rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-neutral-200 dark:border-white/10">
+            <h3 className="font-black text-base text-red-600 flex items-center gap-2">
+              <Ban className="w-4 h-4" />
+              <span>{t('লাইভ ক্লাস বাতিল করুন', 'Cancel Live Class')}</span>
+            </h3>
+            <p className="text-xs text-neutral-600 dark:text-neutral-300">{cancelTarget.title}</p>
+            <form onSubmit={handleTeacherCancel} className="space-y-3 text-xs">
+              <textarea
+                rows={3}
+                required
+                value={cancelReason}
+                onChange={e => setCancelReason(e.target.value)}
+                placeholder="Reason for cancellation (sent to enrolled students)..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setCancelTarget(null)} className="px-4 py-2 rounded-xl text-neutral-500">
+                  Back
+                </button>
+                <button type="submit" disabled={isSubmitting} className="px-4 py-2 rounded-xl bg-red-600 text-white font-extrabold">
+                  Confirm Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CLASS NOTES MODAL */}
+      {notesTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#161616] rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-neutral-200 dark:border-white/10">
+            <h3 className="font-black text-base text-neutral-900 dark:text-white">
+              {t('সেশন নোটস ও নির্দেশিকা', 'Update Session Notes')}
+            </h3>
+            <form onSubmit={handleTeacherSaveNotes} className="space-y-3 text-xs">
+              <textarea
+                rows={4}
+                value={notesTextInput}
+                onChange={e => setNotesTextInput(e.target.value)}
+                placeholder="Homework problems, formula reminders, or class summary..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setNotesTarget(null)} className="px-4 py-2 rounded-xl text-neutral-500">
+                  Cancel
+                </button>
+                <button type="submit" disabled={isSubmitting} className="px-4 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold">
+                  Save Notes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* MODAL 1: SCHEDULE LIVE CLASS */}
       {showLiveModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
@@ -4277,6 +6678,18 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                 ✕
               </button>
             </div>
+
+            {liveConflicts.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{t('সময়সূচীতে কনফ্লিক্ট:', 'Schedule Conflict Warning:')}</span>
+                </p>
+                {liveConflicts.map((w, i) => (
+                  <p key={i}>• {w.message}</p>
+                ))}
+              </div>
+            )}
 
             <form onSubmit={handleScheduleLiveClass} className="space-y-3 text-xs">
               <div>
@@ -4470,7 +6883,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
       {/* MODAL 1B: ATTACH RECORDING TO LIVE CLASS */}
       {recordingTargetLiveClass && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#161616] rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-neutral-200 dark:border-white/10">
+          <div className="bg-white dark:bg-[#161616] rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-neutral-200 dark:border-white/10 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-neutral-100 dark:border-white/10 pb-3">
               <h3 className="font-black text-base text-neutral-900 dark:text-white">
                 {t('লাইভ ক্লাস রেকর্ডিং সংযুক্ত করুন', 'Attach Recording to Live Class')}
@@ -4492,6 +6905,18 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                   onChange={e => setAttachRecTitle(e.target.value)}
                   className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
                 />
+              </div>
+              <div>
+                <label className="font-bold text-neutral-700 dark:text-neutral-300">Workflow Status</label>
+                <select
+                  value={attachRecStatus}
+                  onChange={e => setAttachRecStatus(e.target.value as 'published' | 'submitted' | 'processing')}
+                  className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                >
+                  <option value="published">Publish Immediately</option>
+                  <option value="submitted">Submit for Admin Approval</option>
+                  <option value="processing">Mark as Processing (Pending)</option>
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -4524,7 +6949,6 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                 <div className="flex gap-2 mt-1">
                   <input
                     type="text"
-                    required
                     placeholder="https://... or /api/uploads/..."
                     value={attachRecUrl}
                     onChange={e => setAttachRecUrl(e.target.value)}
@@ -4537,11 +6961,29 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                 </div>
               </div>
               <div>
+                <label className="font-bold text-neutral-700 dark:text-neutral-300">Captions VTT URL (Optional)</label>
+                <input
+                  type="text"
+                  value={attachRecCaptionsUrl}
+                  onChange={e => setAttachRecCaptionsUrl(e.target.value)}
+                  className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900 font-mono"
+                />
+              </div>
+              <div>
                 <label className="font-bold text-neutral-700 dark:text-neutral-300">Session Summary (Optional)</label>
                 <textarea
                   rows={2}
                   value={attachRecSummary}
                   onChange={e => setAttachRecSummary(e.target.value)}
+                  className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-neutral-700 dark:text-neutral-300">Transcript Text (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={attachRecTranscript}
+                  onChange={e => setAttachRecTranscript(e.target.value)}
                   className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
                 />
               </div>
@@ -4554,7 +6996,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                   disabled={isSubmitting || attachRecUploading}
                   className="px-5 py-2 rounded-xl bg-[#FF9933] text-black font-extrabold"
                 >
-                  {isSubmitting ? 'Saving...' : 'Attach & Publish'}
+                  {isSubmitting ? 'Saving...' : 'Save Recording'}
                 </button>
               </div>
             </form>
@@ -4676,6 +7118,53 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                   className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
                 />
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="font-bold text-neutral-700 dark:text-neutral-300">{t('ভিডিও ভাষা', 'Video Language')}</label>
+                  <select
+                    value={recVideoLanguage}
+                    onChange={e => setRecVideoLanguage(e.target.value as 'bn' | 'en' | 'bilingual')}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  >
+                    <option value="bn">Bengali (BN)</option>
+                    <option value="en">English (EN)</option>
+                    <option value="bilingual">Bilingual (BN + EN)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-neutral-700 dark:text-neutral-300">{t('অডিও ভাষা', 'Audio Language')}</label>
+                  <select
+                    value={recAudioLanguage}
+                    onChange={e => setRecAudioLanguage(e.target.value as 'bn' | 'en' | 'bilingual')}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  >
+                    <option value="bn">Bengali Audio</option>
+                    <option value="en">English Audio</option>
+                    <option value="bilingual">Bilingual Audio</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-neutral-700 dark:text-neutral-300">{t('সাবটাইটেল (যদি থাকে)', 'Subtitles (optional)')}</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. bn, en (leave blank if none)"
+                    value={recSubtitleLangs}
+                    onChange={e => setRecSubtitleLangs(e.target.value)}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 font-bold text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={recSubmitForApproval}
+                  onChange={e => setRecSubmitForApproval(e.target.checked)}
+                  className="rounded accent-[#FF9933]"
+                />
+                <span>{t('অ্যাডমিন অনুমোদনের জন্য জমা দিন', 'Submit for Admin Approval before publishing')}</span>
+              </label>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowRecModal(false)} className="px-4 py-2 rounded-xl text-neutral-600 dark:text-neutral-300">
@@ -4805,6 +7294,33 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                     <option value="preview">Free Preview</option>
                     <option value="course">Course Only</option>
                     <option value="batch">Batch Only</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-neutral-700 dark:text-neutral-300">{t('মূল PDF/ফাইলের ভাষা', 'Actual File / PDF Language')}</label>
+                  <select
+                    value={matFileLanguage}
+                    onChange={e => setMatFileLanguage(e.target.value as 'bn' | 'en' | 'both')}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  >
+                    <option value="en">English PDF</option>
+                    <option value="bn">Bengali PDF</option>
+                    <option value="both">Bilingual PDF (BN + EN)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-neutral-700 dark:text-neutral-300">{t('শিরোনাম ও বিবরণের ভাষা', 'Title & Metadata Language')}</label>
+                  <select
+                    value={matMetadataLanguage}
+                    onChange={e => setMatMetadataLanguage(e.target.value as 'bn' | 'en' | 'both')}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-neutral-300 dark:border-white/15 bg-white dark:bg-neutral-900"
+                  >
+                    <option value="both">Bengali & English Metadata</option>
+                    <option value="bn">Bengali Only</option>
+                    <option value="en">English Only</option>
                   </select>
                 </div>
               </div>

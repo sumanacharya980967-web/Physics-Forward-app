@@ -45,8 +45,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   }, [authError]);
 
   // Login form state
-  const [loginIdentifier, setLoginIdentifier] = useState('rahul.das@physicsforward.in');
-  const [loginPassword, setLoginPassword] = useState('physics123');
+  const [loginIdentifier, setLoginIdentifier] = useState(import.meta.env.DEV ? 'rahul.das@physicsforward.in' : '');
+  const [loginPassword, setLoginPassword] = useState(import.meta.env.DEV ? 'physics123' : '');
   const [showAdminMfa, setShowAdminMfa] = useState(false);
   const [adminMfaOtp, setAdminMfaOtp] = useState('');
   const [mfaPreview, setMfaPreview] = useState<string | null>(null);
@@ -108,8 +108,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError(t('নাম এবং ফোন নম্বর প্রদান করা আবশ্যক।', 'Name and Phone number are required.'));
       return;
     }
-    if (regPassword && regPassword.length < 6) {
-      setError(t('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'Password must be at least 6 characters.'));
+    if (!regPassword || regPassword.length < 6 || regPassword.length > 128) {
+      setError(t('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'Password must be between 6 and 128 characters.'));
       return;
     }
     setLoading(true);
@@ -118,7 +118,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         name: regName,
         phone: regPhone,
         email: regEmail,
-        password: regPassword || 'physics123',
+        password: regPassword,
         boardId: regBoard,
         classId: regClass,
         mediumId: regMedium,
@@ -326,9 +326,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-[#FF9933]"
                   />
                 </div>
-                <p className="text-[11px] text-neutral-400 mt-1">
-                  Demo password: <span className="font-mono text-neutral-600 dark:text-neutral-300">physics123</span>
-                </p>
+                {import.meta.env.DEV && (
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    Demo password: <span className="font-mono text-neutral-600 dark:text-neutral-300">physics123</span>
+                  </p>
+                )}
               </div>
 
               <div className="pt-1">
@@ -523,9 +525,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </label>
                 <input
                   type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
                   value={regPassword}
                   onChange={e => setRegPassword(e.target.value)}
-                  placeholder="Min 6 characters (default: physics123)"
+                  placeholder="Min 6 characters"
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white text-sm"
                 />
               </div>

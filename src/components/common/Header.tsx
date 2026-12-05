@@ -24,13 +24,15 @@ import {
   Moon,
   Search
 } from 'lucide-react';
-import { AppNotification, AppSettings, UserRole } from '../../types';
+import { AppNotification, AppSettings, CmsNavItem, UserRole } from '../../types';
 
 export type AppView = 'website' | 'student_dashboard' | 'mobile_app' | 'teacher_panel' | 'admin_panel' | 'physics_tools';
 
 interface HeaderProps {
   activeView: AppView;
   onViewChange: (view: AppView) => void;
+  onNavigatePath?: (target: string) => void;
+  currentPath?: string;
   onOpenAuthModal: () => void;
   onOpenSearch?: () => void;
   onMarkNotificationRead?: (id: string) => void;
@@ -39,9 +41,17 @@ interface HeaderProps {
   notifications?: AppNotification[];
 }
 
+function isSafeNavTarget(target?: string): boolean {
+  if (!target) return false;
+  const trimmed = target.trim();
+  return trimmed.startsWith('/') || trimmed.startsWith('#') || /^https?:\/\//i.test(trimmed);
+}
+
 export const Header: React.FC<HeaderProps> = ({
   activeView,
   onViewChange,
+  onNavigatePath,
+  currentPath = '/',
   onOpenAuthModal,
   onOpenSearch,
   onMarkNotificationRead,
@@ -50,12 +60,13 @@ export const Header: React.FC<HeaderProps> = ({
   notifications = []
 }) => {
   const { user, isAuthenticated, role, logout, switchRole, isAdminRole } = useAuth();
-  const { language, setLanguage, t } = useLanguage();
+  const { language, languages, setLanguage, t, tKey } = useLanguage();
   const { resolvedTheme, toggleTheme } = useTheme();
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNotificationPopover, setShowNotificationPopover] = useState(false);
+  const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
 
   const roleLabels: Record<UserRole, { en: string; bn: string; color: string }> = {
     student: { en: 'Student', bn: 'শিক্ষার্থী', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' },
@@ -77,6 +88,34 @@ export const Header: React.FC<HeaderProps> = ({
   const handleNavClick = (view: AppView) => {
     onViewChange(view);
     setMobileMenuOpen(false);
+    setOpenDropdownId(null);
+  };
+
+  const navItems: CmsNavItem[] = (settings?.websiteCms?.navigationMenu || [])
+    .filter(item => item.visible !== false && isSafeNavTarget(item.target))
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
+
+  const handleCmsNavTarget = (item: CmsNavItem) => {
+    setMobileMenuOpen(false);
+    setOpenDropdownId(null);
+    if (!isSafeNavTarget(item.target)) return;
+    if (/^https?:\/\//i.test(item.target)) {
+      if (item.openInNewTab) {
+        const a = document.createElement('a');
+        a.href = item.target;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.click();
+      } else {
+        window.location.assign(item.target);
+      }
+      return;
+    }
+    if (onNavigatePath) {
+      onNavigatePath(item.target);
+    } else {
+      handleNavClick('website');
+    }
   };
 
   const currentRoleInfo = roleLabels[role] || roleLabels.student;
@@ -161,7 +200,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <Globe className="w-3.5 h-3.5 text-[#FF9933]" />
-            <span>{t('ওয়েবসাইট', 'Home')}</span>
+            <span>{tKey('navigation.home')}</span>
           </button>
 
           <button
@@ -173,7 +212,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <GraduationCap className="w-3.5 h-3.5 text-[#FF9933]" />
-            <span>{t('স্টুডেন্ট পোর্টাল', 'Student Portal')}</span>
+            <span>{tKey('navigation.student_portal')}</span>
           </button>
 
           <button
@@ -185,7 +224,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <Zap className="w-3.5 h-3.5 text-[#FF9933]" />
-            <span>{t('ফিজিক্স টুলস', 'Formula Tools')}</span>
+            <span>{tKey('navigation.physics_tools')}</span>
           </button>
 
           <button
@@ -197,7 +236,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <Smartphone className="w-3.5 h-3.5 text-[#FF9933]" />
-            <span>{t('স্টুডেন্ট অ্যাপ', 'Student App')}</span>
+            <span>{tKey('navigation.student_app')}</span>
           </button>
 
           <button
@@ -212,7 +251,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <Radio className="w-3.5 h-3.5 text-blue-400" />
-            <span>{t('শিক্ষক প্যানেল', 'Teacher Panel')}</span>
+            <span>{tKey('navigation.teacher_panel')}</span>
           </button>
 
           <button
@@ -227,7 +266,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <ShieldCheck className={`w-3.5 h-3.5 ${activeView === 'admin_panel' ? 'dark:text-black text-[#FF9933]' : 'text-[#FF9933]'}`} />
-            <span>{t('অ্যাডমিন', 'Admin')}</span>
+            <span>{tKey('navigation.admin')}</span>
           </button>
         </nav>
 
@@ -259,28 +298,34 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-          {/* Language Toggle */}
-          <div className="flex items-center bg-neutral-100 dark:bg-neutral-900 rounded-lg p-0.5 border border-neutral-200 dark:border-neutral-800 text-xs font-semibold">
-            <button
-              onClick={() => setLanguage('bn')}
-              className={`px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md text-[11px] sm:text-xs transition-all ${
-                language === 'bn'
-                  ? 'bg-[#FF9933] text-black font-bold shadow-xs'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white'
-              }`}
-            >
-              বাংলা
-            </button>
-            <button
-              onClick={() => setLanguage('en')}
-              className={`px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md text-[11px] sm:text-xs transition-all ${
-                language === 'en'
-                  ? 'bg-[#FF9933] text-black font-bold shadow-xs'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white'
-              }`}
-            >
-              ENG
-            </button>
+          {/* Dynamic Language Toggle */}
+          <div
+            className="flex items-center bg-neutral-100 dark:bg-neutral-900 rounded-lg p-0.5 border border-neutral-200 dark:border-neutral-800 text-xs font-semibold"
+            role="group"
+            aria-label={tKey('common.language')}
+          >
+            {languages.map(langItem => {
+              const portalSrc =
+                activeView === 'admin_panel'
+                  ? 'admin'
+                  : activeView === 'teacher_panel'
+                  ? 'teacher'
+                  : 'web';
+              return (
+                <button
+                  key={langItem.code}
+                  type="button"
+                  onClick={() => setLanguage(langItem.code, portalSrc)}
+                  className={`px-2 py-1 rounded-md text-[11px] sm:text-xs transition-all min-h-[32px] ${
+                    language === langItem.code
+                      ? 'bg-[#FF9933] text-black font-bold shadow-xs'
+                      : 'text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  {langItem.code === 'en' ? 'ENG' : langItem.nativeName}
+                </button>
+              );
+            })}
           </div>
 
           {/* Role Preview Switcher Badge */}
@@ -405,20 +450,32 @@ export const Header: React.FC<HeaderProps> = ({
                         onClick={() => {
                           setShowNotificationPopover(false);
                           if (!n.read) onMarkNotificationRead?.(n.id);
-                          const targetSection =
-                            n.type === 'live_class'
+                          const mappedType =
+                            n.type === 'live' || n.type === 'live_class'
                               ? 'live'
                               : n.type === 'exam'
                               ? 'exams'
+                              : n.type === 'assignment'
+                              ? 'assignments'
                               : n.type === 'material'
                               ? 'materials'
+                              : n.type === 'result'
+                              ? 'results'
+                              : n.type === 'payment'
+                              ? 'payments'
                               : 'notifications';
+                          const targetSection = n.deepLink?.section || mappedType;
                           onOpenDashboardSection?.(targetSection);
                           handleNavClick('student_dashboard');
                         }}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-xs font-semibold text-neutral-800 dark:text-neutral-200 leading-snug">
+                            {(n.isEmergency || n.priority === 'high') && (
+                              <span className="inline-block px-1 py-0.2 mr-1 rounded bg-red-600 text-white text-[9px] font-black uppercase">
+                                !
+                              </span>
+                            )}
                             {t(n.titleBn || n.title, n.title)}
                           </p>
                           {!n.read && <span className="w-2 h-2 rounded-full bg-[#FF9933] shrink-0 mt-1" />}
@@ -544,6 +601,66 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
+
+      {/* CMS Public Website Navigation Strip (Desktop) */}
+      {activeView === 'website' && navItems.length > 0 && (
+        <div className="hidden lg:block border-t border-neutral-100 dark:border-neutral-800/80 bg-neutral-50/90 dark:bg-neutral-900/70">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-10 flex items-center justify-between gap-4">
+            <nav aria-label="Website Menu" className="flex items-center gap-1 text-xs font-bold">
+              {navItems.map(item => {
+                const visibleChildren = (item.children || [])
+                  .filter(c => c.visible !== false && isSafeNavTarget(c.target))
+                  .sort((a, b) => (a.order || 0) - (b.order || 0));
+                const isActivePath =
+                  item.target === '/'
+                    ? currentPath === '/'
+                    : currentPath === item.target || currentPath.startsWith(`${item.target}/`);
+                return (
+                  <div
+                    key={item.id}
+                    className="relative"
+                    onMouseEnter={() => visibleChildren.length > 0 && setOpenDropdownId(item.id)}
+                    onMouseLeave={() => visibleChildren.length > 0 && setOpenDropdownId(null)}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleCmsNavTarget(item)}
+                      className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                        isActivePath
+                          ? 'text-[#FF9933] bg-white dark:bg-neutral-800 shadow-2xs'
+                          : 'text-neutral-700 dark:text-neutral-300 hover:text-[#FF9933]'
+                      }`}
+                    >
+                      <span>{t(item.labelBn || item.label, item.label)}</span>
+                      {visibleChildren.length > 0 && <ChevronDown className="w-3 h-3 opacity-70" />}
+                    </button>
+
+                    {visibleChildren.length > 0 && openDropdownId === item.id && (
+                      <div className="absolute left-0 top-full pt-1 w-56 z-50">
+                        <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 shadow-xl py-1.5">
+                          {visibleChildren.map(child => (
+                            <button
+                              key={child.id}
+                              type="button"
+                              onClick={() => handleCmsNavTarget(child)}
+                              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-[#FF9933] flex items-center justify-between"
+                            >
+                              <span>{t(child.labelBn || child.label, child.label)}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </nav>
+            <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-medium hidden xl:inline">
+              {t('সকল কোর্স ও প্রোগ্রাম সেন্ট্রাল CMS দ্বারা পরিচালিত', 'Managed via Central Website CMS')}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* 3. MOBILE SLIDE-OUT DRAWER */}
       {mobileMenuOpen && (
@@ -682,6 +799,26 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               </button>
             </div>
+
+            {navItems.length > 0 && (
+              <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
+                <p className="text-[10px] font-bold uppercase text-neutral-400 tracking-wider">
+                  {t('ওয়েবসাইট পেজসমূহ', 'Website Navigation')}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 text-xs">
+                  {navItems.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleCmsNavTarget(item)}
+                      className="text-left px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 hover:border-[#FF9933] font-semibold truncate"
+                    >
+                      {t(item.labelBn || item.label, item.label)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-2">
               <p className="text-[10px] font-bold uppercase text-neutral-400 tracking-wider">

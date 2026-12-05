@@ -301,16 +301,18 @@ export const MobileAuthScreen: React.FC<MobileAuthScreenProps> = ({
               <p className="text-neutral-500 dark:text-neutral-400 text-[10px]">
                 {t('আপনার ওয়েবসাইটের লগইন তথ্য দিয়েই এখানে লগইন করুন।', 'Use the same student credentials across website and mobile app.')}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setEmailOrPhone('rahul.das@physicsforward.in');
-                  setPassword('physics123');
-                }}
-                className="text-[10px] font-bold text-[#FF9933] hover:underline"
-              >
-                {t('ডেমো স্টুডেন্ট তথ্য বসাও (Rahul Das)', 'Fill demo student credentials (Rahul Das)')}
-              </button>
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailOrPhone('rahul.das@physicsforward.in');
+                    setPassword('physics123');
+                  }}
+                  className="text-[10px] font-bold text-[#FF9933] hover:underline"
+                >
+                  {t('ডেমো স্টুডেন্ট তথ্য বসাও (Rahul Das)', 'Fill demo student credentials (Rahul Das)')}
+                </button>
+              )}
             </div>
           </form>
         )}

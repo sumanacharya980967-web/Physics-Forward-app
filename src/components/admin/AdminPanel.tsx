@@ -18,7 +18,7 @@ import {
   AppSettings,
   AdminOverviewStats
 } from '../../types';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { BrandIdentityTab } from './BrandIdentityTab';
 import { ProgramsTab } from './ProgramsTab';
 import { AcademicStructureTab } from './AcademicStructureTab';
@@ -32,11 +32,14 @@ import { TeachersTab } from './TeachersTab';
 import { WebsiteCmsTab } from './WebsiteCmsTab';
 import { MobileCmsTab } from './MobileCmsTab';
 import { SocialSettingsTab } from './SocialSettingsTab';
+import { AdminAnalyticsTab } from './AdminAnalyticsTab';
+import { AdminCommerceTab } from './AdminCommerceTab';
+import { AdminNotificationsTab } from './AdminNotificationsTab';
+import { AdminToolkitTab } from './AdminToolkitTab';
+import { AdminLocalizationTab } from './AdminLocalizationTab';
 import {
   AdminsTab,
-  PaymentsTab,
-  AuditLogsTab,
-  TargetedNotificationsSection
+  AuditLogsTab
 } from './OperationsTabs';
 import {
   Users,
@@ -65,7 +68,9 @@ import {
   AlertTriangle,
   RefreshCw,
   ClipboardCheck,
-  TrendingUp
+  TrendingUp,
+  Atom,
+  Languages
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -84,6 +89,7 @@ interface AdminPanelProps {
   classes?: ClassLevel[];
   settings?: AppSettings | null;
   onRefreshData?: () => void;
+  onPreviewPage?: (slug: string, previewToken: string) => void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -99,10 +105,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   enquiries = [],
   boards = [],
   classes = [],
-  onRefreshData
+  settings,
+  onRefreshData,
+  onPreviewPage
 }) => {
-  const { user, isAdminRole, hasPermission, switchRole } = useAuth();
-  const { t } = useLanguage();
+  const { user, authReady, isAdminRole, hasPermission, switchRole } = useAuth();
+  const { language, languages, setLanguage, t } = useLanguage();
   const adminAuthorized = isAdminRole();
 
   const [activeTab, setActiveTab] = useState<
@@ -124,7 +132,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     | 'admins_rbac'
     | 'audit_logs'
     | 'announcements'
+    | 'physics_toolkit'
     | 'enquiries'
+    | 'analytics'
+    | 'localization'
   >('overview');
 
   const [studentsCount, setStudentsCount] = useState<number>(0);
@@ -139,7 +150,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const loadOverview = async () => {
-    if (!adminAuthorized) return;
+    if (!authReady || !adminAuthorized || !getAuthToken()) return;
     try {
       setLoadingOverview(true);
       const data = await api.getAdminOverview();
@@ -160,7 +171,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   useEffect(() => {
     loadOverview();
-  }, [adminAuthorized, user?.id, programs.length, courses.length, batches.length, exams.length, orders.length, enquiries.length]);
+  }, [authReady, adminAuthorized, user?.id, programs.length, courses.length, batches.length, exams.length, orders.length, enquiries.length]);
 
   if (!adminAuthorized) {
     return (
@@ -209,14 +220,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'exams', labelBn: '৮. পরীক্ষা ও প্রশ্ন', labelEn: '8. Exams', icon: Award, perms: ['academic_structure', 'content_manage'] },
     { id: 'students', labelBn: '৯. শিক্ষার্থী', labelEn: '9. Students', icon: Users, perms: ['student_database', 'academic_structure'] },
     { id: 'teachers', labelBn: '১০. শিক্ষক', labelEn: '10. Teachers', icon: GraduationCap, perms: ['academic_structure', 'security_config'] },
-    { id: 'website_cms', labelBn: '১১. ওয়েবসাইট CMS', labelEn: '11. Website CMS', icon: Globe, perms: ['cms_publish', 'content_manage'] },
+    { id: 'website_cms', labelBn: '১১. ওয়েবসাইট CMS', labelEn: '11. Website CMS', icon: Globe, perms: ['website.view', 'website.edit', 'website.publish', 'website.unpublish', 'website.archive', 'website.schedule', 'website.manage_navigation', 'website.manage_seo', 'website.manage_media', 'cms_publish', 'content_manage'] },
     { id: 'mobile_cms', labelBn: '১২. মোবাইল CMS', labelEn: '12. Mobile CMS', icon: Smartphone, perms: ['cms_publish', 'content_manage'] },
     { id: 'social_settings', labelBn: '১৩. সোশ্যাল', labelEn: '13. Social Links', icon: Share2, perms: ['system_settings', 'content_manage'] },
     { id: 'payments_coupons', labelBn: '১৪. পেমেন্ট ও রিফান্ড', labelEn: '14. Payments & Coupons', icon: CreditCard, perms: ['financial_reports', 'refund_orders'] },
-    { id: 'announcements', labelBn: '১৫. নোটিফিকেশন', labelEn: '15. Notifications', icon: Bell, perms: ['content_manage', 'student_database', 'support_enquiries'] },
-    { id: 'enquiries', labelBn: '১৬. ভর্তি জিজ্ঞাসা', labelEn: '16. Enquiries CRM', icon: MessageSquare, perms: ['support_enquiries', 'student_database'] },
-    { id: 'admins_rbac', labelBn: '১৭. অ্যাডমিন ও RBAC', labelEn: '17. Admins & RBAC', icon: ShieldCheck, perms: ['security_config'] },
-    { id: 'audit_logs', labelBn: '১৮. অডিট লগ', labelEn: '18. Audit Logs', icon: Activity, perms: ['security_config', 'financial_reports'] }
+    { id: 'announcements', labelBn: '১৫. নোটিফিকেশন', labelEn: '15. Notifications', icon: Bell, perms: ['notifications.view', 'notifications.create', 'announcements.manage', 'content_manage', 'student_database', 'support_enquiries'] },
+    { id: 'physics_toolkit', labelBn: '১৬. ফিজিক্স টুলকিট CMS', labelEn: '16. Physics Toolkit CMS', icon: Atom, perms: ['toolkit.manage', 'toolkit.review', 'toolkit.publish', 'content_manage', 'academic_structure'] },
+    { id: 'enquiries', labelBn: '১৭. ভর্তি জিজ্ঞাসা', labelEn: '17. Enquiries CRM', icon: MessageSquare, perms: ['support_enquiries', 'student_database'] },
+    { id: 'admins_rbac', labelBn: '১৮. অ্যাডমিন ও RBAC', labelEn: '18. Admins & RBAC', icon: ShieldCheck, perms: ['security_config'] },
+    { id: 'audit_logs', labelBn: '১৯. অডিট লগ', labelEn: '19. Audit Logs', icon: Activity, perms: ['security_config', 'financial_reports'] },
+    { id: 'analytics', labelBn: '২০. অ্যানালিটিক্স ও রিপোর্ট', labelEn: '20. Analytics & Reports', icon: TrendingUp, perms: ['academic_structure', 'student_database', 'financial_reports', 'security_config'] },
+    { id: 'localization', labelBn: '২১. ভাষা ও অনুবাদ CMS', labelEn: '21. Localization', icon: Languages, perms: ['content_manage', 'system_settings', 'cms_publish'] }
   ];
 
   const tabsConfig = allTabsConfig.filter(tab => !tab.perms || tab.perms.some(p => hasPermission(p)));
@@ -247,6 +261,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center bg-neutral-800 rounded-xl p-1 border border-neutral-700 text-xs font-bold">
+            {languages.map(langItem => (
+              <button
+                key={langItem.code}
+                type="button"
+                onClick={() => setLanguage(langItem.code, 'admin')}
+                className={`px-2.5 py-1 rounded-lg transition-all ${
+                  language === langItem.code ? 'bg-[#FF9933] text-black' : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                {langItem.nativeName}
+              </button>
+            ))}
+          </div>
           {tabsConfig.some(tab => tab.id === 'live_classes') && (
             <button
               onClick={() => setActiveTab('live_classes')}
@@ -388,28 +416,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800 shadow-xs">
               <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400 mb-1">
-                <span className="text-[11px] font-bold">{t('লাইভ ক্লাস', 'Live Classes')}</span>
+                <span className="text-[11px] font-bold">{t('লাইভ ও রেকর্ডেড', 'Live & Recorded')}</span>
                 <Video className="w-4 h-4 text-rose-500" />
               </div>
               <p className="text-2xl font-black text-neutral-900 dark:text-white font-mono tabular-nums">
                 {overview ? overview.totalLiveClasses : liveClasses.length}
               </p>
-              <span className="text-[10px] text-rose-500 font-bold tabular-nums">
-                {overview ? `${overview.liveNowCount} live · ${overview.upcomingLiveClasses} upcoming` : `${liveClasses.filter(l => l.status === 'upcoming').length} upcoming`}
+              <span className="text-[10px] text-rose-500 font-bold tabular-nums block">
+                {overview
+                  ? `${overview.liveTodayCount ?? 0} today · ${overview.liveNowCount} live · ${overview.completedClassesCount ?? 0} done · ${overview.cancelledClassesCount ?? 0} cancelled`
+                  : `${liveClasses.filter(l => l.status === 'upcoming').length} upcoming`}
               </span>
+              {overview && (
+                <span className="text-[10px] text-neutral-500 dark:text-neutral-400 font-semibold tabular-nums block mt-0.5">
+                  {overview.publishedRecordingsCount ?? recordedClasses.length} published rec · {overview.pendingRecordingsCount ?? 0} pending
+                </span>
+              )}
             </div>
 
             <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800 shadow-xs">
               <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400 mb-1">
-                <span className="text-[11px] font-bold">{t('পরীক্ষা ও টেস্ট', 'Exams & Tests')}</span>
+                <span className="text-[11px] font-bold">{t('পরীক্ষা, অ্যাসাইনমেন্ট ও প্রশ্নব্যাংক', 'Assessments & Bank')}</span>
                 <ClipboardCheck className="w-4 h-4 text-violet-500" />
               </div>
               <p className="text-2xl font-black text-neutral-900 dark:text-white font-mono tabular-nums">
-                {overview ? overview.totalExams : exams.length}
+                {overview ? `${overview.totalExams} / ${overview.totalAssignmentsCount ?? 0}` : exams.length}
               </p>
-              <span className="text-[10px] text-violet-500 font-bold tabular-nums">
-                {overview ? overview.activeExams : exams.filter(e => e.status === 'active').length} active tests
+              <span className="text-[10px] text-violet-500 font-bold tabular-nums block">
+                {overview ? overview.activeExams : exams.filter(e => e.status === 'active').length} active · {overview?.upcomingExamsCount ?? 0} upcoming
               </span>
+              {overview && (
+                <span className="text-[10px] text-neutral-500 dark:text-neutral-400 font-semibold tabular-nums block mt-0.5">
+                  Bank: {overview.questionBankSize ?? 0} ({overview.questionsAwaitingReviewCount ?? 0} review) · {(overview.pendingEvaluationsCount ?? 0) + (overview.pendingManualExamGradingsCount ?? 0)} to grade
+                </span>
+              )}
             </div>
 
             {hasPermission('financial_reports') ? (
@@ -606,6 +646,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
+          {overview?.recentAssessmentActivity && overview.recentAssessmentActivity.length > 0 && (
+            <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-neutral-900 dark:text-white">
+                  {t('সাম্প্রতিক অ্যাসেসমেন্ট ও প্রশ্ন ব্যাংক কার্যক্রম', 'Recent Assessment & Question Bank Activity')}
+                </h4>
+                {tabsConfig.some(tb => tb.id === 'exams') && (
+                  <button
+                    onClick={() => setActiveTab('exams')}
+                    className="text-xs text-[#FF9933] font-bold hover:underline"
+                  >
+                    {t('কন্ট্রোল সেন্টারে যান →', 'Open Assessment Center →')}
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                {overview.recentAssessmentActivity.slice(0, 6).map(item => (
+                  <div key={item.id} className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-neutral-900 dark:text-white truncate">{item.title}</p>
+                      <p className="text-[10px] text-neutral-500 dark:text-neutral-400 uppercase font-semibold">{item.type}</p>
+                    </div>
+                    <span className="text-[10px] text-neutral-400 font-mono shrink-0">
+                      {new Date(item.timestamp).toLocaleDateString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Quick Launch Shortcuts */}
           <div className="bg-neutral-50 dark:bg-neutral-900/50 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-4 flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-black uppercase tracking-wider text-neutral-500 mr-2 flex items-center gap-1">
@@ -625,6 +696,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
+      {resolvedTab !== 'overview' && !authReady ? (
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-8 text-center text-xs text-neutral-500">
+          {t('অ্যাডমিন সেশন যাচাই করা হচ্ছে...', 'Verifying administrator session...')}
+        </div>
+      ) : (
+        <>
       {resolvedTab === 'brand_identity' && <BrandIdentityTab />}
       {resolvedTab === 'programs' && <ProgramsTab programs={programs} onRefreshData={onRefreshData} />}
       {resolvedTab === 'academic_structure' && <AcademicStructureTab />}
@@ -637,6 +714,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           batches={batches}
           courses={courses}
           programs={programs}
+          boards={boards}
+          classes={classes}
           onRefreshData={onRefreshData}
         />
       )}
@@ -648,24 +727,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           onRefreshData={onRefreshData}
         />
       )}
-      {resolvedTab === 'exams' && <ExamsTab exams={exams} programs={programs} courses={courses} onRefreshData={onRefreshData} />}
+      {resolvedTab === 'exams' && <ExamsTab exams={exams} programs={programs} courses={courses} batches={batches} onRefreshData={onRefreshData} />}
       {resolvedTab === 'students' && <StudentsTab courses={courses} programs={programs} batches={batches} onRefreshData={onRefreshData} />}
       {resolvedTab === 'teachers' && <TeachersTab courses={courses} batches={batches} programs={programs} onRefreshData={onRefreshData} />}
-      {resolvedTab === 'website_cms' && <WebsiteCmsTab />}
+      {resolvedTab === 'website_cms' && (
+        <WebsiteCmsTab
+          programs={programs}
+          courses={courses}
+          settings={settings}
+          onRefreshData={onRefreshData}
+          onPreviewPage={onPreviewPage}
+        />
+      )}
       {resolvedTab === 'mobile_cms' && <MobileCmsTab courses={courses} programs={programs} />}
       {resolvedTab === 'social_settings' && <SocialSettingsTab />}
-      {resolvedTab === 'payments_coupons' && <PaymentsTab orders={orders} onRefreshData={onRefreshData} />}
+      {resolvedTab === 'payments_coupons' && (
+        <AdminCommerceTab
+          courses={courses}
+          batches={batches}
+          programs={programs}
+          classes={classes}
+          orders={orders}
+          onRefreshData={onRefreshData}
+        />
+      )}
       {resolvedTab === 'admins_rbac' && <AdminsTab />}
       {resolvedTab === 'audit_logs' && <AuditLogsTab />}
+      {resolvedTab === 'analytics' && (
+        <AdminAnalyticsTab
+          programs={programs}
+          courses={courses}
+          batches={batches}
+          exams={exams}
+          boards={boards}
+          classes={classes}
+        />
+      )}
+
+      {resolvedTab === 'localization' && <AdminLocalizationTab onRefreshParent={onRefreshData} />}
 
       {resolvedTab === 'announcements' && (
-        <TargetedNotificationsSection
+        <AdminNotificationsTab
           programs={programs}
           courses={courses}
           batches={batches}
           boards={boards}
           classes={classes}
           announcements={announcements}
+          onRefreshData={onRefreshData}
+        />
+      )}
+
+      {resolvedTab === 'physics_toolkit' && (
+        <AdminToolkitTab
+          programs={programs}
+          courses={courses}
           onRefreshData={onRefreshData}
         />
       )}
@@ -734,6 +850,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             })}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {adminToast && (

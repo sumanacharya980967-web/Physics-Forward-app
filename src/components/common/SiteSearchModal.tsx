@@ -13,7 +13,10 @@ import {
   GraduationCap,
   Bell,
   HelpCircle,
-  Lock
+  Lock,
+  Atom,
+  Globe,
+  Users
 } from 'lucide-react';
 
 interface SiteSearchModalProps {
@@ -26,6 +29,10 @@ interface SiteSearchModalProps {
   onOpenExam?: (examId: string) => void;
   onOpenPractice?: () => void;
   onOpenNotifications?: () => void;
+  onOpenToolkitItem?: (itemType: string, itemId: string) => void;
+  onOpenPage?: (slug: string) => void;
+  onOpenFaq?: () => void;
+  onOpenFaculty?: () => void;
 }
 
 export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({
@@ -37,7 +44,11 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({
   onOpenMaterial,
   onOpenExam,
   onOpenPractice,
-  onOpenNotifications
+  onOpenNotifications,
+  onOpenToolkitItem,
+  onOpenPage,
+  onOpenFaq,
+  onOpenFaculty
 }) => {
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
@@ -85,7 +96,11 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({
       results.materials.length +
       results.exams.length +
       results.questions.length +
-      (results.announcements?.length || 0)
+      (results.announcements?.length || 0) +
+      (results.toolkit?.length || 0) +
+      (results.pages?.length || 0) +
+      (results.faqs?.length || 0) +
+      (results.faculty?.length || 0)
     : 0;
 
   return (
@@ -352,6 +367,104 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({
                       <span className="font-semibold text-neutral-900 dark:text-white truncate">{n.titleBn || n.title}</span>
                       <span className="text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0">
                         {new Date(n.createdAt).toLocaleDateString()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {results?.toolkit && results.toolkit.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF9933] flex items-center gap-1.5">
+                    <Atom className="w-3.5 h-3.5" />
+                    <span>{t('ফিজিক্স টুলকিট (সূত্র, ধ্রুবক ও ক্যালকুলেটর)', 'Physics Toolkit')}</span>
+                  </p>
+                  {results.toolkit.slice(0, 6).map(tk => (
+                    <button
+                      key={`${tk.itemType}-${tk.id}`}
+                      type="button"
+                      onClick={() => {
+                        onOpenToolkitItem?.(tk.itemType, tk.id);
+                        onClose();
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 hover:border-[#FF9933] border border-neutral-200 dark:border-neutral-700 flex items-center justify-between text-xs gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-neutral-900 dark:text-white truncate">{tk.titleBn || tk.title}</p>
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                          {tk.itemType} · {tk.chapter || tk.subject} {tk.subtitle ? `· ${tk.subtitle}` : ''}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {results?.pages && results.pages.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF9933] flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>{t('ওয়েবসাইট পেজসমূহ', 'Website Pages')}</span>
+                  </p>
+                  {results.pages.slice(0, 6).map(pg => (
+                    <button
+                      key={pg.id}
+                      type="button"
+                      onClick={() => {
+                        onOpenPage?.(pg.slug);
+                        onClose();
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 hover:border-[#FF9933] border border-neutral-200 dark:border-neutral-700 text-xs"
+                    >
+                      <p className="font-bold text-neutral-900 dark:text-white">{pg.titleBn || pg.title}</p>
+                      {pg.excerpt && (
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 line-clamp-1 mt-0.5">{pg.excerpt}</p>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {results?.faqs && results.faqs.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF9933] flex items-center gap-1.5">
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>{t('সাধারণ জিজ্ঞাসা (FAQ)', 'Frequently Asked Questions')}</span>
+                  </p>
+                  {results.faqs.slice(0, 5).map(fq => (
+                    <button
+                      key={fq.id}
+                      type="button"
+                      onClick={() => {
+                        onOpenFaq?.();
+                        onClose();
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 hover:border-[#FF9933] border border-neutral-200 dark:border-neutral-700 text-xs"
+                    >
+                      <p className="font-semibold text-neutral-900 dark:text-white">{fq.questionBn || fq.question}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {results?.faculty && results.faculty.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF9933] flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5" />
+                    <span>{t('শিক্ষকমণ্ডলী', 'Faculty Mentors')}</span>
+                  </p>
+                  {results.faculty.slice(0, 5).map(fc => (
+                    <button
+                      key={fc.id}
+                      type="button"
+                      onClick={() => {
+                        onOpenFaculty?.();
+                        onClose();
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 hover:border-[#FF9933] border border-neutral-200 dark:border-neutral-700 flex items-center justify-between text-xs gap-2"
+                    >
+                      <span className="font-bold text-neutral-900 dark:text-white">{fc.name}</span>
+                      <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                        {fc.designation || fc.qualification || 'Physics Faculty'}
                       </span>
                     </button>
                   ))}

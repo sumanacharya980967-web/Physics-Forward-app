@@ -31,6 +31,7 @@ interface ProgramDetailViewProps {
   onSelectProgram: (program: Program) => void;
   onSelectCourse: (course: Course) => void;
   onExploreCourse: (course: Course) => void;
+  onNavigatePrograms?: () => void;
 }
 
 export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
@@ -45,7 +46,8 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
   onBack,
   onSelectProgram,
   onSelectCourse,
-  onExploreCourse
+  onExploreCourse,
+  onNavigatePrograms
 }) => {
   const { t } = useLanguage();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -91,18 +93,30 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
   return (
     <div className="space-y-10 pb-12">
       {/* Top Breadcrumb Bar */}
-      <div className="flex items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-bold text-neutral-800 dark:text-neutral-200 hover:border-[#FF9933] transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4 text-[#FF9933]" />
-          <span>{t('সব প্রোগ্রামে ফিরে যান', 'Back to Website')}</span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-bold text-neutral-800 dark:text-neutral-200 hover:border-[#FF9933] transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4 text-[#FF9933]" />
+            <span>{t('হোম', 'Home')}</span>
+          </button>
+          <span className="text-neutral-400">/</span>
+          <button
+            type="button"
+            onClick={() => (onNavigatePrograms ? onNavigatePrograms() : onBack())}
+            className="font-bold text-neutral-600 dark:text-neutral-300 hover:text-[#FF9933]"
+          >
+            {t('প্রোগ্রামসমূহ', 'Programs')}
+          </button>
+          <span className="text-neutral-400">/</span>
+          <span className="font-bold text-neutral-900 dark:text-white">{program.name}</span>
+        </div>
 
         <span className="text-xs font-mono font-bold text-neutral-500 dark:text-neutral-400">
-          {program.code} · {program.duration || '12 Months'}
+          /programs/{program.slug || program.code.toLowerCase()} · {program.code} · {program.duration || '12 Months'}
         </span>
       </div>
 

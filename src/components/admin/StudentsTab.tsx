@@ -12,7 +12,8 @@ import {
   StudentDoubt,
   PaymentOrder
 } from '../../types';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   Users,
@@ -60,6 +61,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   onRefreshData
 }) => {
   const { t } = useLanguage();
+  const { authReady, isAuthenticated, user } = useAuth();
   const [students, setStudents] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,20 +102,25 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   };
 
   useEffect(() => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     loadStudents();
-  }, []);
+  }, [authReady, isAuthenticated, user?.id]);
 
   useEffect(() => {
-    if (!selectedStudent?.id) {
+    if (!selectedStudent?.id || !authReady || !isAuthenticated || !getAuthToken()) {
       setStudentDetails(null);
       setStudentSessions([]);
       return;
     }
     loadStudentDetails(selectedStudent.id);
     loadStudentSessions(selectedStudent.id);
-  }, [selectedStudent?.id]);
+  }, [selectedStudent?.id, authReady, isAuthenticated, user?.id]);
 
   const loadStudents = async () => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const res = await api.getStudents();
@@ -126,7 +133,10 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
         });
       }
     } catch (err) {
-      console.error('Failed to load students', err);
+      const apiErr = err as Error & { status?: number };
+      if (apiErr?.status !== 401 && apiErr?.status !== 403) {
+        showToast(apiErr?.message || 'Failed to load students');
+      }
     } finally {
       setLoading(false);
     }

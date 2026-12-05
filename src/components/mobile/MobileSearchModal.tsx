@@ -13,7 +13,8 @@ import {
   Layers,
   ChevronRight,
   RefreshCw,
-  Lock
+  Lock,
+  Atom
 } from 'lucide-react';
 
 interface MobileSearchModalProps {
@@ -24,6 +25,7 @@ interface MobileSearchModalProps {
   onDownloadMaterial: (materialId: string) => void;
   onOpenExam: (examId: string) => void;
   onOpenQuestion: (questionId: string, topic: string) => void;
+  onOpenToolkitItem?: (itemType: string, itemId: string) => void;
 }
 
 const SUGGESTED_QUERIES = ['Electricity', 'Optics', 'WBJEE', 'NEET', 'Motion', 'Formula'];
@@ -35,7 +37,8 @@ export const MobileSearchModal: React.FC<MobileSearchModalProps> = ({
   onOpenVideo,
   onDownloadMaterial,
   onOpenExam,
-  onOpenQuestion
+  onOpenQuestion,
+  onOpenToolkitItem
 }) => {
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
@@ -79,7 +82,8 @@ export const MobileSearchModal: React.FC<MobileSearchModalProps> = ({
       results.videos.length +
       results.materials.length +
       results.exams.length +
-      results.questions.length
+      results.questions.length +
+      (results.toolkit?.length || 0)
     : 0;
 
   return (
@@ -373,6 +377,36 @@ export const MobileSearchModal: React.FC<MobileSearchModalProps> = ({
                         <p className="text-xs font-bold line-clamp-1">{t(q.questionTextBn || q.questionText, q.questionText)}</p>
                         <p className="text-[10px] text-neutral-500">
                           {q.topic} · {q.difficulty}
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {/* Physics Toolkit */}
+            {results.toolkit && results.toolkit.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-[#FF9933] uppercase">
+                  {t('ফিজিক্স টুলকিট', 'Physics Toolkit')} ({results.toolkit.length})
+                </p>
+                {results.toolkit.slice(0, 6).map(tk => (
+                  <button
+                    key={`${tk.itemType}-${tk.id}`}
+                    type="button"
+                    onClick={() => {
+                      onOpenToolkitItem?.(tk.itemType, tk.id);
+                      onClose();
+                    }}
+                    className="w-full min-h-[44px] p-2.5 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-left"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Atom className="w-4 h-4 text-[#FF9933] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{t(tk.titleBn || tk.title, tk.title)}</p>
+                        <p className="text-[10px] text-neutral-500 truncate">
+                          {tk.itemType} · {tk.chapter || tk.subject}
                         </p>
                       </div>
                     </div>

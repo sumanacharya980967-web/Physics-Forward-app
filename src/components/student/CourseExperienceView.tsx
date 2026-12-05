@@ -10,7 +10,8 @@ import {
   AcademicTopic,
   Enrollment,
   StudentProgress,
-  ProgressBookmark
+  ProgressBookmark,
+  CourseProgressBreakdown
 } from '../../types';
 import { api } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
@@ -97,6 +98,7 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
 
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [progress, setProgress] = useState<StudentProgress | null>(null);
+  const [courseBreakdown, setCourseBreakdown] = useState<CourseProgressBreakdown | null>(null);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -110,6 +112,8 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
   // Player state
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSavedPosRef = useRef<number>(0);
+  const maxWatchedPosRef = useRef<number>(0);
+  const startedLessonsRef = useRef<Set<string>>(new Set());
   const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>('');
   const [streamLoading, setStreamLoading] = useState(false);
   const [streamLockedReason, setStreamLockedReason] = useState<string | null>(null);
@@ -135,9 +139,10 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
       const loadedCourse = await api.getCourse(courseId);
       setCourse(loadedCourse);
 
-      const [enrRes, progRes, matRes, examRes, asgRes, notifRes, topicRes] = await Promise.all([
+      const [enrRes, progRes, breakdownRes, matRes, examRes, asgRes, notifRes, topicRes] = await Promise.all([
         user?.id ? api.getEnrollments().catch(() => []) : Promise.resolve([]),
         user?.id ? api.getProgress(user.id).catch(() => null) : Promise.resolve(null),
+        user?.id && mode !== 'preview' ? api.getCourseProgress(courseId, user.id).catch(() => null) : Promise.resolve(null),
         api.getStudyMaterials().catch(() => []),
         api.getExams().catch(() => []),
         api.getAssignments().catch(() => []),
@@ -147,6 +152,7 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
 
       setEnrollments(Array.isArray(enrRes) ? enrRes : []);
       if (progRes) setProgress(progRes);
+      if (breakdownRes) setCourseBreakdown(breakdownRes);
       setMaterials(Array.isArray(matRes) ? matRes : []);
       setExams(Array.isArray(examRes) ? examRes : []);
       setAssignments(Array.isArray(asgRes) ? asgRes : []);
@@ -248,6 +254,10 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
       setResolvedStreamUrl('');
       setIsPlaying(false);
       lastSavedPosRef.current = 0;
+      maxWatchedPosRef.current =
+        progress?.lessonProgress?.[activeLesson.id]?.durationWatchedSeconds ??
+        progress?.videoPositions?.[activeLesson.id] ??
+        0;
 
       const canPlayLesson = hasAccess || Boolean(activeLesson.isFreePreview);
       if (!canPlayLesson) {
@@ -259,6 +269,33 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
             : t('এই প্রিমিয়াম পাঠটি দেখতে কোর্সে এনরোল করুন।', 'Enroll in this course to unlock this lesson video.')
         );
         return;
+      }
+
+      // Track authoritative lesson start (without falsely marking completed)
+      if (user?.id && mode !== 'preview' && !startedLessonsRef.current.has(activeLesson.id)) {
+        startedLessonsRef.current.add(activeLesson.id);
+        const chap = visibleChapters.find(ch => ch.lessons.some(l => l.id === activeLesson.id));
+        api
+          .saveProgress({
+            studentId: user.id,
+            lessonId: activeLesson.id,
+            courseId: course.id,
+            chapterId: chap?.id,
+            topicId: activeLesson.topicId,
+            action: 'start',
+            lessonTitle: lang === 'bn' ? activeLesson.titleBn || activeLesson.title : activeLesson.title,
+            platform: normalizedPlatform,
+            clientVersion: progress?.version
+          })
+          .then(updated => {
+            if (!cancelled) {
+              setProgress(updated);
+              api.getCourseProgress(course.id, user.id).then(bd => {
+                if (!cancelled) setCourseBreakdown(bd);
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
 
       setStreamLoading(true);
@@ -290,11 +327,19 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
     };
   }, [activeLesson?.id, course?.id, hasAccess, mode, isStaff, enrollmentRecord?.status]);
 
-  // Calculate completion metrics
+  // Calculate completion metrics (prefer server-calculated rule-aware CourseProgressBreakdown)
   const completedLessonIds = progress?.completedLessonIds || [];
-  const completedInCourseCount = flatLessons.filter(l => completedLessonIds.includes(l.id)).length;
+  const completedInCourseCount = courseBreakdown?.completedLessons ?? flatLessons.filter(l => completedLessonIds.includes(l.id)).length;
+  const totalInCourseCount = courseBreakdown?.totalLessons ?? flatLessons.length;
   const completionPct =
-    flatLessons.length > 0 ? Math.round((completedInCourseCount / flatLessons.length) * 100) : 0;
+    courseBreakdown?.completionPercentage ??
+    (flatLessons.length > 0 ? Math.round((completedInCourseCount / flatLessons.length) * 100) : 0);
+  const completionRuleLabel =
+    (courseBreakdown?.completionRule || course?.completionRule) === 'required_lessons'
+      ? t('আবশ্যিক পাঠ ভিত্তিক', 'Required Lessons Rule')
+      : (courseBreakdown?.completionRule || course?.completionRule) === 'lessons_and_exam'
+      ? t('পাঠ + পরীক্ষা উত্তীর্ণ', 'Lessons + Exam Rule')
+      : t('সব পাঠ সম্পন্ন ভিত্তিক', 'All Lessons Rule');
 
   const courseMaterials = useMemo(
     () =>
@@ -316,35 +361,53 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
     [assignments, courseId]
   );
 
-  const courseAnnouncements = useMemo(
-    () =>
-      notifications.filter(
-        n =>
-          n.target === 'all' ||
-          (n.target === 'course' && n.targetId === courseId) ||
-          (n.target === 'program' && n.targetId === course?.programId)
-      ),
-    [notifications, courseId, course?.programId]
-  );
+  const courseAnnouncements = useMemo(() => {
+    const now = Date.now();
+    return notifications.filter(n => {
+      if (n.status && n.status !== 'published') return false;
+      if (n.startsAt && new Date(n.startsAt).getTime() > now) return false;
+      if (!n.isPermanent && n.expiresAt && new Date(n.expiresAt).getTime() <= now) return false;
+      return (
+        n.target === 'all' ||
+        (n.target === 'course' && n.targetId === courseId) ||
+        (n.target === 'program' && n.targetId === course?.programId)
+      );
+    });
+  }, [notifications, courseId, course?.programId]);
 
   const courseBookmarks: ProgressBookmark[] = useMemo(
     () => (progress?.bookmarks || []).filter(b => b.courseId === courseId || !b.courseId),
     [progress?.bookmarks, courseId]
   );
 
-  const syncPositionToServer = async (pos: number, completedFlag?: boolean) => {
+  const syncPositionToServer = async (
+    pos: number,
+    completedFlag?: boolean,
+    opts?: { allowBackwardSeek?: boolean; videoDuration?: number }
+  ) => {
     if (!user?.id || !activeLesson || !course || mode === 'preview') return;
+    if (pos > maxWatchedPosRef.current) maxWatchedPosRef.current = pos;
     try {
       const updated = await api.saveProgress({
         studentId: user.id,
         lessonId: activeLesson.id,
         courseId: course.id,
+        chapterId: activeChapter?.id,
+        topicId: activeLesson.topicId,
+        action: completedFlag ? 'complete' : 'heartbeat',
         completed: completedFlag,
         positionSeconds: pos,
+        durationWatchedSeconds: Math.max(maxWatchedPosRef.current, pos),
+        videoDurationSeconds: opts?.videoDuration || duration || undefined,
+        allowBackwardSeek: opts?.allowBackwardSeek,
+        clientVersion: progress?.version,
         lessonTitle: lang === 'bn' ? activeLesson.titleBn || activeLesson.title : activeLesson.title,
         platform: normalizedPlatform
       });
       setProgress(updated);
+      if (completedFlag) {
+        api.getCourseProgress(course.id, user.id).then(setCourseBreakdown).catch(() => {});
+      }
     } catch {
       // silent telemetry sync failure
     }
@@ -365,12 +428,20 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
         studentId: user.id,
         lessonId: lesson.id,
         courseId: course.id,
+        chapterId: activeChapter?.id,
+        topicId: lesson.topicId,
+        action: nextDone ? 'complete' : 'reset',
         completed: nextDone,
         positionSeconds: Math.floor(currentTime),
+        durationWatchedSeconds: Math.max(maxWatchedPosRef.current, Math.floor(currentTime)),
+        videoDurationSeconds: duration || undefined,
+        clientVersion: progress?.version,
         lessonTitle: lang === 'bn' ? lesson.titleBn || lesson.title : lesson.title,
         platform: normalizedPlatform
       });
       setProgress(updated);
+      const bd = await api.getCourseProgress(course.id, user.id).catch(() => null);
+      if (bd) setCourseBreakdown(bd);
       showToast(
         nextDone
           ? t('পাঠ সম্পন্ন হিসেবে চিহ্নিত হয়েছে!', 'Lesson marked completed!')
@@ -633,7 +704,7 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
 
                 {/* Progress & Continue Learning */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                  <div className="bg-white/10 backdrop-blur-sm border border-white/15 rounded-2xl px-4 py-2.5 min-w-[160px]">
+                  <div className="bg-white/10 backdrop-blur-sm border border-white/15 rounded-2xl px-4 py-2.5 min-w-[190px]">
                     <div className="flex items-center justify-between text-[11px] text-neutral-300 mb-1">
                       <span>{t('সম্পন্ন প্রগ্রেস', 'Progress')}</span>
                       <span className="font-mono tabular-nums font-black text-[#FF9933]">{completionPct}%</span>
@@ -644,6 +715,9 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                         style={{ width: `${completionPct}%` }}
                       />
                     </div>
+                    <p className="text-[10px] text-neutral-300 mt-1 tabular-nums">
+                      {completedInCourseCount}/{totalInCourseCount} {t('পাঠ', 'lessons')} · {completionRuleLabel}
+                    </p>
                   </div>
                   <button
                     onClick={handleContinueLearning}
@@ -716,18 +790,23 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                   onTimeUpdate={() => {
                     if (!videoRef.current || !activeLesson) return;
                     const tNow = videoRef.current.currentTime;
+                    const durNow = videoRef.current.duration || duration || 0;
                     setCurrentTime(tNow);
-                    if (videoRef.current.duration) setDuration(videoRef.current.duration);
+                    if (durNow) setDuration(durNow);
                     if (Math.abs(tNow - lastSavedPosRef.current) >= 5) {
                       lastSavedPosRef.current = tNow;
-                      const nearEnd =
-                        videoRef.current.duration > 0 && tNow / videoRef.current.duration > 0.9;
-                      syncPositionToServer(tNow, nearEnd ? true : undefined);
+                      const threshold = (activeLesson.completionThresholdPercent || course.minWatchPercent || 85) / 100;
+                      const nearEnd = durNow > 0 && tNow / durNow >= threshold;
+                      syncPositionToServer(tNow, nearEnd ? true : undefined, { videoDuration: durNow });
                     }
                   }}
                   onPause={() => {
                     setIsPlaying(false);
-                    if (videoRef.current) syncPositionToServer(videoRef.current.currentTime);
+                    if (videoRef.current) {
+                      syncPositionToServer(videoRef.current.currentTime, undefined, {
+                        videoDuration: videoRef.current.duration || duration
+                      });
+                    }
                   }}
                   onPlay={() => setIsPlaying(true)}
                   onClick={() => {
@@ -771,6 +850,8 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                         const nextSec = Number(e.target.value);
                         setCurrentTime(nextSec);
                         if (videoRef.current) videoRef.current.currentTime = nextSec;
+                        lastSavedPosRef.current = nextSec;
+                        syncPositionToServer(nextSec, undefined, { allowBackwardSeek: true, videoDuration: duration });
                       }}
                       aria-label="Seek video timeline"
                       className="flex-1 accent-[#FF9933] h-2 cursor-pointer"
@@ -1063,7 +1144,7 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                             {lang === 'bn' ? mat.titleBn || mat.title : mat.title}
                           </h4>
                           <p className="text-[11px] text-neutral-500 font-mono tabular-nums">
-                            {mat.fileSize} · {mat.pages} pages · {mat.accessRule || 'enrolled'}
+                            {mat.fileSize} · {mat.pages} pages · File: {(mat.fileLanguage || (mat.language === 'bn' ? 'bn' : 'en')).toUpperCase()} · Meta: {(mat.metadataLanguage || (mat.language === 'both' ? 'BN/EN' : mat.language || 'EN')).toUpperCase()} · {mat.accessRule || 'enrolled'}
                           </p>
                         </div>
                         <button
@@ -1226,32 +1307,45 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
             ) : (
               visibleChapters.map((chap, idx) => {
                 const isExp = expandedChapters[chap.id] ?? idx === 0;
-                const chapCompletedCount = chap.lessons.filter(l => completedLessonIds.includes(l.id)).length;
-                const chapDone = chap.lessons.length > 0 && chapCompletedCount === chap.lessons.length;
+                const chapBreakdown = courseBreakdown?.chapters.find(c => c.chapterId === chap.id);
+                const chapCompletedCount = chapBreakdown?.completedLessons ?? chap.lessons.filter(l => completedLessonIds.includes(l.id)).length;
+                const chapTotalCount = chapBreakdown?.totalLessons ?? chap.lessons.length;
+                const chapPct = chapBreakdown?.completionPercentage ?? (chapTotalCount > 0 ? Math.round((chapCompletedCount / chapTotalCount) * 100) : 0);
+                const chapDone = chapTotalCount > 0 && chapCompletedCount === chapTotalCount;
                 return (
                   <div key={chap.id}>
                     <button
                       onClick={() => setExpandedChapters(prev => ({ ...prev, [chap.id]: !isExp }))}
                       className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <span
                           className={`w-7 h-7 rounded-xl text-xs font-mono font-black flex items-center justify-center shrink-0 ${
                             chapDone
                               ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                              : chapCompletedCount > 0
+                              ? 'bg-orange-100 text-[#c96a00] dark:bg-orange-950/60 dark:text-[#FF9933]'
                               : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200'
                           }`}
                         >
                           {chapDone ? '✓' : idx + 1}
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <h4 className="text-xs font-bold text-neutral-900 dark:text-white truncate">
                             {lang === 'bn' ? chap.titleBn || chap.title : chap.title}
                           </h4>
-                          <p className="text-[10px] text-neutral-500 font-mono tabular-nums">
-                            {chapCompletedCount}/{chap.lessons.length} {t('পাঠ', 'lessons')}
-                            {chap.estimatedMinutes ? ` · ${chap.estimatedMinutes}m` : ''}
-                          </p>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <p className="text-[10px] text-neutral-500 font-mono tabular-nums">
+                              {chapCompletedCount}/{chapTotalCount} {t('পাঠ', 'lessons')} · {chapPct}%
+                              {chap.estimatedMinutes ? ` · ${chap.estimatedMinutes}m` : ''}
+                            </p>
+                          </div>
+                          <div className="w-full h-1 bg-neutral-100 dark:bg-neutral-800 rounded-full overflow-hidden mt-1.5">
+                            <div
+                              className={`h-full transition-all ${chapDone ? 'bg-emerald-500' : 'bg-[#FF9933]'}`}
+                              style={{ width: `${chapPct}%` }}
+                            />
+                          </div>
                         </div>
                       </div>
                       {isExp ? (
@@ -1265,7 +1359,13 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                       <div className="bg-neutral-50/70 dark:bg-neutral-950/50 divide-y divide-neutral-100 dark:divide-neutral-800/80">
                         {chap.lessons.map((les, lIdx) => {
                           const isCurrent = activeLesson?.id === les.id;
-                          const isDone = completedLessonIds.includes(les.id);
+                          const lesProg = progress?.lessonProgress?.[les.id];
+                          const lesBd = chapBreakdown?.lessons.find(item => item.lessonId === les.id);
+                          const isDone = completedLessonIds.includes(les.id) || lesBd?.status === 'completed';
+                          const lesStatus = isDone
+                            ? 'completed'
+                            : lesBd?.status || lesProg?.status || 'not_started';
+                          const lesPct = lesBd?.completionPercentage ?? lesProg?.completionPercentage ?? 0;
                           const isUnlocked = hasAccess || Boolean(les.isFreePreview);
                           return (
                             <button
@@ -1273,7 +1373,7 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                               onClick={() => setActiveLessonId(les.id)}
                               className={`w-full px-4 py-3 min-h-[44px] flex items-center justify-between gap-2 text-left text-xs transition-colors ${
                                 isCurrent
-                                  ? 'bg-orange-50 dark:bg-orange-950/30 border-l-4 border-[#FF9933]'
+                                  ? 'bg-orange-50 dark:bg-orange-950/30 ring-1 ring-inset ring-[#FF9933]/60'
                                   : 'hover:bg-neutral-100/70 dark:hover:bg-neutral-800/40'
                               }`}
                             >
@@ -1293,8 +1393,18 @@ export const CourseExperienceView: React.FC<CourseExperienceViewProps> = ({
                                   >
                                     {lIdx + 1}. {lang === 'bn' ? les.titleBn || les.title : les.title}
                                   </p>
-                                  <div className="flex items-center gap-2 text-[10px] text-neutral-500">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-500 tabular-nums">
                                     <span className="font-mono">{les.duration}</span>
+                                    {lesStatus === 'in_progress' && (
+                                      <span className="text-[#c96a00] dark:text-[#FF9933] font-bold">
+                                        · {t(`চলমান ${lesPct}%`, `In Progress · ${lesPct}%`)}
+                                      </span>
+                                    )}
+                                    {lesStatus === 'started' && (
+                                      <span className="text-sky-600 dark:text-sky-400 font-semibold">
+                                        · {t('শুরু হয়েছে', 'Started')}
+                                      </span>
+                                    )}
                                     {les.isFreePreview && !hasAccess && (
                                       <span className="px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-bold">
                                         {t('ফ্রি প্রিভিউ', 'Free Preview')}

@@ -1134,7 +1134,7 @@ export const INITIAL_USERS: User[] = [
     school: 'Tamluk Hamilton High School',
     city: 'Tamluk',
     dob: '2007-11-03',
-    currentBatchId: 'batch-hs-12-rank',
+    currentBatchId: 'batch-hs-12-rankers',
     currentBatchName: 'Class 12 Rank Booster Batch',
     enrolledProgramIds: ['prog-neet'],
     enrolledCourseIds: ['course-neet'],

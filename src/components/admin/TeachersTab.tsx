@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, Course, Batch, Program, Subject, AccountStatus, UserSession } from '../../types';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { CriticalConfirmModal, CriticalConfirmConfig } from './CriticalConfirmModal';
@@ -49,7 +49,7 @@ export const TeachersTab: React.FC<TeachersTabProps> = ({
   onRefreshData
 }) => {
   const { t, lang } = useLanguage();
-  const { hasPermission } = useAuth();
+  const { authReady, isAuthenticated, user, hasPermission } = useAuth();
   const canInspectSessions = hasPermission('security_config');
 
   const [teachers, setTeachers] = useState<User[]>([]);
@@ -100,20 +100,28 @@ export const TeachersTab: React.FC<TeachersTabProps> = ({
   }, [propPrograms]);
 
   useEffect(() => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     loadTeachers();
     api.getSubjects(true).then(res => setSubjectsList(res || [])).catch(() => {});
     if (propPrograms.length === 0) {
       api.getPrograms(true).then(res => setProgramsList(res || [])).catch(() => {});
     }
-  }, []);
+  }, [authReady, isAuthenticated, user?.id]);
 
   const loadTeachers = async () => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const res = await api.getTeachers();
       setTeachers(res || []);
     } catch (err) {
-      console.error('Failed to load teachers', err);
+      const apiErr = err as Error & { status?: number };
+      if (apiErr?.status !== 401 && apiErr?.status !== 403) {
+        showToast(apiErr?.message || 'Failed to load teachers');
+      }
     } finally {
       setLoading(false);
     }

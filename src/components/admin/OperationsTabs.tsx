@@ -13,7 +13,8 @@ import {
   ClassLevel,
   AppSettings
 } from '../../types';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { CriticalConfirmModal, CriticalConfirmConfig } from './CriticalConfirmModal';
 import {
@@ -45,16 +46,109 @@ const AVAILABLE_PERMISSIONS = [
   'student_database',
   'system_settings',
   'cms_publish',
-  'support_enquiries'
+  'support_enquiries',
+  'notifications.view',
+  'notifications.create',
+  'notifications.edit',
+  'notifications.publish',
+  'notifications.schedule',
+  'notifications.cancel',
+  'notifications.send_global',
+  'announcements.manage',
+  'notification_templates.manage',
+  'notification_analytics.view',
+  'toolkit.view',
+  'toolkit.manage',
+  'toolkit.publish',
+  'toolkit.review',
+  'toolkit.archive',
+  'website.view',
+  'website.create',
+  'website.edit',
+  'website.publish',
+  'website.unpublish',
+  'website.archive',
+  'website.schedule',
+  'website.restore_revision',
+  'website.manage_navigation',
+  'website.manage_seo',
+  'website.manage_media'
 ];
 
 const ROLE_DEFAULT_PERMS: Record<string, string[]> = {
   super_admin: [...AVAILABLE_PERMISSIONS],
-  admin: ['content_manage', 'academic_structure', 'student_database', 'cms_publish'],
-  academic_admin: ['content_manage', 'academic_structure', 'student_database'],
-  finance_admin: ['financial_reports', 'refund_orders'],
-  content_manager: ['content_manage', 'academic_structure', 'cms_publish'],
-  support_staff: ['student_database', 'support_enquiries']
+  admin: [
+    'content_manage',
+    'academic_structure',
+    'student_database',
+    'cms_publish',
+    'notifications.view',
+    'notifications.create',
+    'notifications.edit',
+    'notifications.publish',
+    'notifications.schedule',
+    'notifications.cancel',
+    'notifications.send_global',
+    'announcements.manage',
+    'notification_templates.manage',
+    'notification_analytics.view',
+    'toolkit.view',
+    'toolkit.manage',
+    'toolkit.publish',
+    'toolkit.review',
+    'toolkit.archive',
+    'website.view',
+    'website.create',
+    'website.edit',
+    'website.publish',
+    'website.unpublish',
+    'website.archive',
+    'website.schedule',
+    'website.restore_revision',
+    'website.manage_navigation',
+    'website.manage_seo',
+    'website.manage_media'
+  ],
+  academic_admin: [
+    'content_manage',
+    'academic_structure',
+    'student_database',
+    'notifications.view',
+    'notifications.create',
+    'notifications.edit',
+    'notifications.publish',
+    'notifications.schedule',
+    'announcements.manage',
+    'toolkit.view',
+    'toolkit.manage',
+    'toolkit.publish',
+    'toolkit.review',
+    'website.view'
+  ],
+  finance_admin: ['financial_reports', 'refund_orders', 'notifications.view', 'notification_analytics.view'],
+  content_manager: [
+    'content_manage',
+    'academic_structure',
+    'cms_publish',
+    'notifications.view',
+    'notifications.create',
+    'notifications.edit',
+    'notifications.publish',
+    'notification_templates.manage',
+    'toolkit.view',
+    'toolkit.manage',
+    'toolkit.publish',
+    'website.view',
+    'website.create',
+    'website.edit',
+    'website.publish',
+    'website.unpublish',
+    'website.schedule',
+    'website.manage_navigation',
+    'website.manage_seo',
+    'website.manage_media'
+  ],
+  support_staff: ['student_database', 'support_enquiries', 'notifications.view', 'toolkit.view']
 };
 
 const ADMIN_ROLE_OPTIONS: { value: UserRole; label: string }[] = [
@@ -68,8 +162,11 @@ const ADMIN_ROLE_OPTIONS: { value: UserRole; label: string }[] = [
 
 export const AdminsTab: React.FC = () => {
   const { t, lang } = useLanguage();
+  const { authReady, isAuthenticated, user, hasPermission } = useAuth();
+  const canViewAdmins = hasPermission('security_config');
   const [admins, setAdmins] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [editingAdmin, setEditingAdmin] = useState<User | null>(null);
   const [name, setName] = useState('');
@@ -88,20 +185,37 @@ export const AdminsTab: React.FC = () => {
   };
 
   const loadAdmins = async () => {
+    if (!authReady) return;
+    if (!isAuthenticated || !getAuthToken() || !canViewAdmins) {
+      setAdmins([]);
+      setLoadError(
+        !isAuthenticated || !getAuthToken()
+          ? t('অ্যাডমিন তালিকা দেখতে অনুগ্রহ করে সাইন ইন করুন।', 'Please sign in to view administrator accounts.')
+          : t('এই বিভাগে প্রবেশের অনুমতি নেই।', 'Security configuration permission is required to view administrators.')
+      );
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await api.getAdmins();
       setAdmins(data || []);
     } catch (err) {
-      console.error(err);
+      const apiErr = err as Error & { status?: number };
+      if (apiErr?.status === 401 || apiErr?.status === 403) {
+        setAdmins([]);
+      }
+      setLoadError(apiErr?.message || 'Failed to load administrators.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (!authReady) return;
     loadAdmins();
-  }, []);
+  }, [authReady, isAuthenticated, user?.id, canViewAdmins]);
 
   const openCreate = () => {
     setEditingAdmin(null);
@@ -204,6 +318,20 @@ export const AdminsTab: React.FC = () => {
 
       {loading ? (
         <div className="p-8 text-center text-xs text-neutral-400">Loading administrators...</div>
+      ) : loadError ? (
+        <div className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-amber-200 dark:border-amber-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadAdmins()}
+            className="px-3 py-1.5 rounded-lg bg-[#FF9933] text-black font-bold hover:bg-[#ffaa55] shrink-0"
+          >
+            {t('পুনরায় চেষ্টা করুন', 'Retry')}
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {admins.map(adm => (
@@ -344,7 +472,7 @@ export const AdminsTab: React.FC = () => {
                   type="password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  placeholder="physics123"
+                  placeholder="Minimum 6 chars (auto-generated if blank)"
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white"
                 />
               </div>
@@ -402,6 +530,7 @@ interface PaymentsTabProps {
 
 export const PaymentsTab: React.FC<PaymentsTabProps> = ({ orders = [], onRefreshData }) => {
   const { t, lang } = useLanguage();
+  const { authReady, isAuthenticated, user } = useAuth();
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentOrder['status']>('all');
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -420,9 +549,10 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({ orders = [], onRefresh
   };
 
   useEffect(() => {
-    api.getCoupons().then(c => setCoupons(c || [])).catch(() => {});
     api.getSettings().then(s => setSettings(s)).catch(() => {});
-  }, []);
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
+    api.getCoupons().then(c => setCoupons(c || [])).catch(() => {});
+  }, [authReady, isAuthenticated, user?.id]);
 
   const filteredOrders = orders.filter(o => statusFilter === 'all' || o.status === statusFilter);
   const totalCollected = orders
@@ -458,7 +588,7 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({ orders = [], onRefresh
       const updated = await api.saveCoupon({ ...c, active: !c.active });
       setCoupons(updated);
     } catch (err) {
-      console.error(err);
+      showToast(err instanceof Error ? err.message : 'Failed to update coupon');
     }
   };
 
@@ -468,7 +598,7 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({ orders = [], onRefresh
       setCoupons(updated);
       showToast(t('কুপন মুছে ফেলা হয়েছে।', 'Coupon deleted.'));
     } catch (err) {
-      console.error(err);
+      showToast(err instanceof Error ? err.message : 'Failed to delete coupon');
     }
   };
 
@@ -763,6 +893,7 @@ function inferAuditCategory(log: AuditLog): AuditCategoryFilter {
 
 export const AuditLogsTab: React.FC = () => {
   const { t } = useLanguage();
+  const { authReady, isAuthenticated, user } = useAuth();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [readiness, setReadiness] = useState<{
     items: {
@@ -782,9 +913,10 @@ export const AuditLogsTab: React.FC = () => {
   const [roleFilter, setRoleFilter] = useState<string>('all');
 
   useEffect(() => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     api.getAuditLogs().then(data => setLogs(data || [])).catch(() => {});
     api.getIntegrationReadiness().then(data => setReadiness(data)).catch(() => {});
-  }, []);
+  }, [authReady, isAuthenticated, user?.id]);
 
   const filtered = logs.filter(l => {
     const matchesStatus = statusFilter === 'all' || (l.status || 'success') === statusFilter;

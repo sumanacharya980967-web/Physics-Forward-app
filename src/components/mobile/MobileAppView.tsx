@@ -21,11 +21,14 @@ import {
   ClassLevel,
   Medium,
   AppSettings,
-  AppNotification
+  AppNotification,
+  ToolkitItemType
 } from '../../types';
 import { api } from '../../services/api';
+import { formatDateTimeInTz, getBrowserTimezone } from '../../utils/time';
 import { MobileSocialConnect } from '../social/OfficialSocialChannels';
 import { CourseExperienceView } from '../student/CourseExperienceView';
+import { LiveClassDetailModal } from '../student/LiveClassDetailModal';
 import { PhysicsTools } from '../student/PhysicsTools';
 import { MobileAuthScreen } from './MobileAuthScreen';
 import { MobileSearchModal } from './MobileSearchModal';
@@ -76,26 +79,24 @@ interface MobileAppViewProps {
   onRefreshData?: () => void;
   onSelectCourse: (course: Course) => void;
   onOpenExam: (exam: Exam) => void;
-  onOpenVideo: (video: RecordedClass) => void;
+  onOpenVideo: (video: RecordedClass, playlist?: RecordedClass[]) => void;
   onExitMobile: () => void;
 }
 
 const OFFLINE_CACHE_KEY = 'pf_mobile_cache_v1';
+const OFFLINE_NOTIF_QUEUE_KEY = 'pf_mobile_notif_sync_queue_v1';
+
+interface QueuedNotifSyncOp {
+  notificationId: string;
+  action: 'mark_read' | 'mark_unread' | 'dismiss';
+  queuedAt: string;
+}
 
 interface SafeOfflineCache {
   cachedAt: string;
   programs: Program[];
   liveClasses: LiveClass[];
-  studyMaterials: Pick<StudyMaterial, 'id' | 'title' | 'titleBn' | 'category' | 'subject' | 'chapter' | 'chapterBn' | 'fileSize' | 'pages' | 'published' | 'archived'>[];
-}
-
-function sanitizeExternalUrl(url?: string): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (trimmed.startsWith('/api/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    return trimmed;
-  }
-  return null;
+  studyMaterials: Pick<StudyMaterial, 'id' | 'title' | 'titleBn' | 'category' | 'subject' | 'chapter' | 'chapterBn' | 'fileSize' | 'pages' | 'published' | 'archived' | 'language' | 'fileLanguage' | 'metadataLanguage'>[];
 }
 
 export const MobileAppView: React.FC<MobileAppViewProps> = ({
@@ -119,7 +120,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
   onExitMobile
 }) => {
   const { user } = useAuth();
-  const { t, lang, setLanguage } = useLanguage();
+  const { t, lang, languages, setLanguage } = useLanguage();
   const { resolvedTheme, toggleTheme } = useTheme();
 
   const [mobileTab, setMobileTab] = useState<MobileMainTab>('home');
@@ -127,11 +128,30 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
   const [learningTrigger, setLearningTrigger] = useState(0);
 
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notifCategoryFilter, setNotifCategoryFilter] = useState<string>('all');
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [mobileToast, setMobileToast] = useState<string | null>(null);
+  const [localNotifications, setLocalNotifications] = useState<AppNotification[]>(notifications);
+  const [pendingNotifOps, setPendingNotifOps] = useState<QueuedNotifSyncOp[]>(() => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_NOTIF_QUEUE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [syncingNotifs, setSyncingNotifs] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedProgramId, setSelectedProgramId] = useState<string>('all');
   const [programCourseSearch, setProgramCourseSearch] = useState('');
   const [activeCourseView, setActiveCourseView] = useState<{ courseId: string; lessonId?: string } | null>(null);
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);
+  const [focusedToolkitItem, setFocusedToolkitItem] = useState<{
+    itemType: ToolkitItemType | 'calculator';
+    itemId: string;
+  } | null>(null);
+  const [selectedLiveDetail, setSelectedLiveDetail] = useState<LiveClass | null>(null);
+  const mobileTz = getBrowserTimezone() || 'Asia/Kolkata';
 
   // Student live data
   const [progress, setProgress] = useState<StudentProgress | null>(null);
@@ -154,6 +174,47 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
   });
 
   useEffect(() => {
+    setLocalNotifications(notifications);
+  }, [notifications]);
+
+  const showMobileToast = (msg: string) => {
+    setMobileToast(msg);
+    setTimeout(() => setMobileToast(null), 3200);
+  };
+
+  const persistNotifQueue = (ops: QueuedNotifSyncOp[]) => {
+    setPendingNotifOps(ops);
+    try {
+      localStorage.setItem(OFFLINE_NOTIF_QUEUE_KEY, JSON.stringify(ops));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const flushPendingNotificationOps = async () => {
+    if (!user?.id || pendingNotifOps.length === 0 || !isOnline || syncingNotifs) return;
+    setSyncingNotifs(true);
+    try {
+      const res = await api.syncNotificationBatch({
+        operations: pendingNotifOps.map(op => ({
+          notificationId: op.notificationId,
+          action: op.action
+        })),
+        portal: 'mobile'
+      });
+      const syncedSet = new Set(res?.syncedIds || []);
+      const remaining = pendingNotifOps.filter(op => !syncedSet.has(op.notificationId));
+      persistNotifQueue(remaining);
+      if (Array.isArray(res?.notifications)) setLocalNotifications(res.notifications);
+      onRefreshData?.();
+    } catch {
+      // keep queued items untouched until next online sync
+    } finally {
+      setSyncingNotifs(false);
+    }
+  };
+
+  useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
@@ -163,6 +224,12 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  useEffect(() => {
+    if (isOnline && user?.id && pendingNotifOps.length > 0) {
+      flushPendingNotificationOps();
+    }
+  }, [isOnline, user?.id, pendingNotifOps.length]);
 
   // Cache only non-sensitive metadata cleanly
   useEffect(() => {
@@ -185,7 +252,10 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
           fileSize: m.fileSize,
           pages: m.pages,
           published: m.published,
-          archived: m.archived
+          archived: m.archived,
+          language: m.language,
+          fileLanguage: m.fileLanguage,
+          metadataLanguage: m.metadataLanguage
         }))
     };
     setOfflineCache(payload);
@@ -270,7 +340,24 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
   const selectedProgramObj = activePrograms.find(p => p.id === selectedProgramId);
   const effectiveLive = liveClasses.length > 0 ? liveClasses : offlineCache?.liveClasses || [];
   const nextLive = effectiveLive.find(l => l.status === 'live') || effectiveLive.find(l => l.status === 'upcoming') || effectiveLive[0];
-  const unreadNotifCount = notifications.filter(n => !n.read).length;
+  const pendingOpMap = useMemo(() => {
+    const map = new Map<string, QueuedNotifSyncOp>();
+    pendingNotifOps.forEach(op => map.set(op.notificationId, op));
+    return map;
+  }, [pendingNotifOps]);
+
+  const effectiveMobileNotifications = useMemo(() => {
+    return (localNotifications || [])
+      .map(n => {
+        const pending = pendingOpMap.get(n.id);
+        if (!pending) return n;
+        if (pending.action === 'dismiss') return { ...n, dismissed: true, read: true };
+        return { ...n, read: pending.action === 'mark_read' };
+      })
+      .filter(n => !n.dismissed);
+  }, [localNotifications, pendingOpMap]);
+
+  const unreadNotifCount = effectiveMobileNotifications.filter(n => !n.read).length;
 
   // Derived student metrics
   const enrolledCourses = courses.filter(
@@ -289,31 +376,100 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
     totalLessonsAcrossEnrolled > 0
       ? Math.min(100, Math.round((completedLessonsCount / totalLessonsAcrossEnrolled) * 100))
       : 0;
-  const pendingAssignmentsCount = assignments.filter(
-    a => a.status !== 'closed' && !submissions.some(s => s.assignmentId === a.id && s.studentId === user?.id)
-  ).length;
+  const pendingAssignmentsCount = assignments.filter(a => {
+    if (a.status === 'closed') return false;
+    const sub = submissions.find(s => s.assignmentId === a.id && s.studentId === user?.id);
+    return !sub || sub.status === 'draft' || sub.status === 'resubmission_requested';
+  }).length;
+  const publishedExamAttempts = examAttempts.filter(a => !a.resultStatus || a.resultStatus === 'published');
   const currentClassName =
     classes.find(c => c.id === user?.classId)?.name || user?.currentBatchName || 'WBCHSE / Foundation';
 
-  const handleMarkNotificationRead = async (notif: AppNotification) => {
+  const queueOrRunNotifAction = async (
+    notifId: string,
+    action: 'mark_read' | 'mark_unread' | 'dismiss'
+  ) => {
+    if (!isOnline) {
+      const filtered = pendingNotifOps.filter(op => op.notificationId !== notifId);
+      persistNotifQueue([...filtered, { notificationId: notifId, action, queuedAt: new Date().toISOString() }]);
+      return;
+    }
     try {
-      await api.markNotificationsRead({ notificationId: notif.id });
+      const res =
+        action === 'dismiss'
+          ? await api.dismissNotification({ notificationId: notifId, dismissed: true, portal: 'mobile' })
+          : await api.markNotificationsRead({
+              notificationId: notifId,
+              read: action === 'mark_read',
+              portal: 'mobile'
+            });
+      if (Array.isArray(res?.notifications)) setLocalNotifications(res.notifications);
       onRefreshData?.();
     } catch {
-      // ignore
+      const filtered = pendingNotifOps.filter(op => op.notificationId !== notifId);
+      persistNotifQueue([...filtered, { notificationId: notifId, action, queuedAt: new Date().toISOString() }]);
+    }
+  };
+
+  const handleOpenNotificationDeepLink = async (notif: AppNotification) => {
+    if (!notif.read) {
+      await queueOrRunNotifAction(notif.id, 'mark_read');
     }
     setNotificationOpen(false);
-    if (notif.type === 'live') jumpToLearning('live');
-    else if (notif.type === 'exam') jumpToLearning('exams');
-    else if (notif.type === 'material') jumpToLearning('materials');
+    const dl = notif.deepLink;
+    if (dl?.courseId && (dl.section === 'courses' || dl.lessonId)) {
+      const found = courses.find(c => c.id === dl.courseId);
+      if (!found) {
+        showMobileToast(t('সংশ্লিষ্ট কোর্সটি বর্তমানে উপলব্ধ নয়।', 'Course unavailable or access ended.'));
+        return;
+      }
+      setActiveCourseView({ courseId: found.id, lessonId: dl.lessonId });
+      return;
+    }
+    const targetSec: string = dl?.section || notif.type;
+    if (targetSec === 'live' || notif.type === 'live') {
+      if (dl?.liveClassId) {
+        const lc = liveClasses.find(l => l.id === dl.liveClassId);
+        if (lc) {
+          setSelectedLiveDetail(lc);
+          return;
+        }
+      }
+      jumpToLearning('live');
+    } else if (targetSec === 'exams' || notif.type === 'exam') {
+      jumpToLearning('exams');
+    } else if (targetSec === 'assignments' || notif.type === 'assignment') {
+      jumpToLearning('assignments');
+    } else if (targetSec === 'materials' || notif.type === 'material') {
+      jumpToLearning('materials');
+    } else if (targetSec === 'results' || notif.type === 'result') {
+      jumpToLearning('results');
+    } else if (targetSec === 'payments' || notif.type === 'payment' || notif.category === 'commerce') {
+      setActiveCourseView(null);
+      setMobileTab('profile');
+    } else if (targetSec === 'courses') {
+      setActiveCourseView(null);
+      setMobileTab('programs');
+    } else if (targetSec === 'dashboard') {
+      setActiveCourseView(null);
+      setMobileTab('home');
+    }
   };
 
   const handleMarkAllRead = async () => {
+    if (!isOnline) {
+      const ops = effectiveMobileNotifications
+        .filter(n => !n.read)
+        .map(n => ({ notificationId: n.id, action: 'mark_read' as const, queuedAt: new Date().toISOString() }));
+      persistNotifQueue([...pendingNotifOps, ...ops]);
+      return;
+    }
     try {
-      await api.markNotificationsRead({ all: true });
+      const res = await api.markNotificationsRead({ all: true, read: true, portal: 'mobile' });
+      if (Array.isArray(res?.notifications)) setLocalNotifications(res.notifications);
       onRefreshData?.();
     } catch {
-      // ignore
+      showMobileToast(t('সব পঠিত করা যায়নি।', 'Could not mark all read right now.'));
     }
   };
 
@@ -388,11 +544,20 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setLanguage(lang === 'bn' ? 'en' : 'bn')}
+                    onClick={() => {
+                      const active = languages.filter(l => l.active);
+                      if (active.length <= 1) {
+                        setLanguage(lang === 'bn' ? 'en' : 'bn', 'mobile');
+                        return;
+                      }
+                      const idx = active.findIndex(l => l.code === lang);
+                      const next = active[(idx + 1) % active.length] || active[0];
+                      setLanguage(next.code, 'mobile');
+                    }}
                     className="min-h-[38px] px-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[10px] font-extrabold"
                     title="Language"
                   >
-                    {lang === 'bn' ? 'EN' : 'বাং'}
+                    {lang === 'bn' ? 'EN' : lang === 'en' ? 'বাং' : lang.toUpperCase()}
                   </button>
                   <button
                     type="button"
@@ -445,10 +610,10 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                 </div>
               </div>
 
-              {/* Persistent Notification Drawer */}
+              {/* Persistent Categorized Notification Drawer with Offline Sync Queue */}
               {notificationOpen && (
-                <div className="absolute top-14 left-3 right-3 bg-neutral-900 text-white p-3.5 rounded-2xl shadow-2xl z-30 text-xs space-y-2.5 border border-neutral-700 max-h-80 overflow-y-auto">
-                  <div className="flex items-center justify-between">
+                <div className="absolute top-14 left-2.5 right-2.5 bg-neutral-900 text-white p-3.5 rounded-2xl shadow-2xl z-30 text-xs space-y-2.5 border border-neutral-700 max-h-[75%] flex flex-col">
+                  <div className="flex items-center justify-between gap-2 shrink-0">
                     <span className="font-extrabold text-[#FF9933]">
                       {t('নোটিফিকেশন', 'Notifications')} ({unreadNotifCount} unread)
                     </span>
@@ -460,36 +625,169 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           className="text-[10px] font-bold text-emerald-400 flex items-center gap-1"
                         >
                           <CheckCheck className="w-3 h-3" />
-                          <span>{t('সব পড়া', 'Mark all read')}</span>
+                          <span>{t('সব পড়া', 'All read')}</span>
                         </button>
                       )}
-                      <button type="button" onClick={() => setNotificationOpen(false)} className="text-neutral-400 font-bold px-1">
+                      <button
+                        type="button"
+                        onClick={() => setNotificationOpen(false)}
+                        className="text-neutral-400 font-bold px-1"
+                      >
                         ✕
                       </button>
                     </div>
                   </div>
-                  <div className="space-y-2 divide-y divide-neutral-800">
-                    {notifications.length === 0 ? (
-                      <p className="text-neutral-400 text-[11px]">{t('কোনো নোটিফিকেশন নেই।', 'No notifications yet.')}</p>
-                    ) : (
-                      notifications.slice(0, 8).map(n => (
+
+                  {/* Pending Offline Sync Queue Indicator */}
+                  {pendingNotifOps.length > 0 && (
+                    <div className="p-2 rounded-xl bg-amber-950/60 border border-amber-600/50 text-[10px] flex items-center justify-between gap-2 shrink-0">
+                      <span className="text-amber-300 font-bold">
+                        {pendingNotifOps.length} offline action(s) pending sync
+                      </span>
+                      {isOnline && (
                         <button
-                          key={n.id}
                           type="button"
-                          onClick={() => handleMarkNotificationRead(n)}
-                          className="w-full pt-2 first:pt-0 text-left space-y-0.5 block"
+                          disabled={syncingNotifs}
+                          onClick={flushPendingNotificationOps}
+                          className="px-2 py-0.5 rounded bg-[#FF9933] text-black font-black"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <p className={`text-xs font-bold ${n.read ? 'text-neutral-400' : 'text-white'}`}>
-                              {!n.read && <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#FF9933] mr-1.5" />}
-                              {t(n.titleBn || n.title, n.title)}
-                            </p>
-                            <span className="text-[9px] uppercase text-[#FF9933] shrink-0">{n.type}</span>
-                          </div>
-                          <p className="text-neutral-400 text-[10px] line-clamp-2">{t(n.messageBn || n.message, n.message)}</p>
+                          {syncingNotifs ? '...' : 'Sync'}
                         </button>
-                      ))
-                    )}
+                      )}
+                    </div>
+                  )}
+
+                  {/* Category Filter Pills */}
+                  <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-none shrink-0">
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'academic', label: 'Academic' },
+                      { id: 'live_class', label: 'Live' },
+                      { id: 'enrollment', label: 'Batch' },
+                      { id: 'commerce', label: 'Pay' },
+                      { id: 'administrative', label: 'Notice' }
+                    ].map(cat => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setNotifCategoryFilter(cat.id)}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${
+                          notifCategoryFilter === cat.id
+                            ? 'bg-[#FF9933] text-black'
+                            : 'bg-neutral-800 text-neutral-300'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setNotifUnreadOnly(v => !v)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${
+                        notifUnreadOnly ? 'bg-emerald-500 text-black' : 'bg-neutral-800 text-neutral-300'
+                      }`}
+                    >
+                      Unread
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 divide-y divide-neutral-800 overflow-y-auto flex-1 pr-0.5">
+                    {(() => {
+                      const filteredList = effectiveMobileNotifications.filter(n => {
+                        if (notifUnreadOnly && n.read) return false;
+                        const cat =
+                          n.category ||
+                          (n.type === 'live' || n.type === 'live_class'
+                            ? 'live_class'
+                            : n.type === 'payment'
+                            ? 'commerce'
+                            : n.type === 'enrollment'
+                            ? 'enrollment'
+                            : n.type === 'announcement'
+                            ? 'administrative'
+                            : 'academic');
+                        return notifCategoryFilter === 'all' || cat === notifCategoryFilter;
+                      });
+                      if (filteredList.length === 0) {
+                        return (
+                          <p className="text-neutral-400 text-[11px] py-3 text-center">
+                            {t('কোনো নোটিফিকেশন নেই।', 'No notifications in this category.')}
+                          </p>
+                        );
+                      }
+                      return filteredList.slice(0, 20).map(n => {
+                        const isPendingSync = pendingOpMap.has(n.id);
+                        return (
+                          <div key={n.id} className="pt-2 first:pt-0 space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenNotificationDeepLink(n)}
+                              className="w-full text-left space-y-0.5 block"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <p className={`text-xs font-bold ${n.read ? 'text-neutral-400' : 'text-white'}`}>
+                                  {!n.read && <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#FF9933] mr-1.5" />}
+                                  {t(n.titleBn || n.title, n.title)}
+                                </p>
+                                <span className="text-[9px] uppercase text-[#FF9933] shrink-0">
+                                  {n.category || n.type}
+                                </span>
+                              </div>
+                              <p className="text-neutral-400 text-[10px] line-clamp-2">
+                                {t(n.messageBn || n.message, n.message)}
+                              </p>
+                            </button>
+                            <div className="flex items-center justify-between text-[9px] text-neutral-500">
+                              <span className="font-mono">
+                                {isPendingSync ? '⏳ Pending Sync' : formatDateTimeInTz(n.createdAt, mobileTz)}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    queueOrRunNotifAction(n.id, n.read ? 'mark_unread' : 'mark_read')
+                                  }
+                                  className="text-neutral-300 hover:text-[#FF9933] font-bold"
+                                >
+                                  {n.read ? 'Mark Unread' : 'Mark Read'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => queueOrRunNotifAction(n.id, 'dismiss')}
+                                  className="text-neutral-400 hover:text-red-400 font-bold"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+
+                  <div className="pt-2 border-t border-neutral-800 flex items-center justify-between text-[10px] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotificationOpen(false);
+                        setActiveCourseView(null);
+                        setMobileTab('profile');
+                      }}
+                      className="font-bold text-[#FF9933] hover:underline"
+                    >
+                      {t('নোটিফিকেশন ও ডিভাইস সেটিংস →', 'Preferences & Devices →')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotificationOpen(false);
+                        onRefreshData?.();
+                      }}
+                      className="text-neutral-400 hover:text-white font-bold"
+                    >
+                      Refresh
+                    </button>
                   </div>
                 </div>
               )}
@@ -514,6 +812,11 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                   setActiveCourseView(null);
                   setFocusedQuestionId(qId);
                   setMobileTab('practice');
+                }}
+                onOpenToolkitItem={(itemType, itemId) => {
+                  setActiveCourseView(null);
+                  setFocusedToolkitItem({ itemType: itemType as ToolkitItemType | 'calculator', itemId });
+                  setMobileTab('toolkit');
                 }}
               />
 
@@ -584,6 +887,56 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           )}
                         </button>
                       </div>
+
+                      {/* Mobile Toast Notice */}
+                      {mobileToast && (
+                        <div className="p-2.5 rounded-xl bg-neutral-900 text-white border border-[#FF9933] text-[11px] font-bold">
+                          {mobileToast}
+                        </div>
+                      )}
+
+                      {/* Active Important / Emergency Banner */}
+                      {effectiveMobileNotifications
+                        .filter(
+                          n =>
+                            (!n.status || n.status === 'published') &&
+                            (n.isEmergency || n.isBannerPinned || n.priority === 'high')
+                        )
+                        .slice(0, 1)
+                        .map(banner => (
+                          <div
+                            key={banner.id}
+                            className={`p-2.5 rounded-xl border text-[10px] flex items-center justify-between gap-2 ${
+                              banner.isEmergency
+                                ? 'bg-red-950 text-white border-red-500/60'
+                                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 border-[#FF9933]/50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleOpenNotificationDeepLink(banner)}
+                              className="flex items-center gap-1.5 min-w-0 text-left flex-1"
+                            >
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-black uppercase text-[9px] shrink-0 ${
+                                  banner.isEmergency ? 'bg-red-600 text-white' : 'bg-[#FF9933] text-black'
+                                }`}
+                              >
+                                {banner.isEmergency ? 'URGENT' : 'PINNED'}
+                              </span>
+                              <span className="truncate font-bold">
+                                {t(banner.titleBn || banner.title, banner.title)}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => queueOrRunNotifAction(banner.id, 'dismiss')}
+                              className="font-bold opacity-70 px-1 shrink-0"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
 
                       {/* Mobile CMS Ticker */}
                       {(settings?.mobileCms?.announcementsTickerBn || settings?.mobileCms?.announcementsTicker) && (
@@ -663,7 +1016,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          onClick={() => jumpToLearning('courses')}
+                          onClick={() => jumpToLearning('progress')}
                           className="bg-white dark:bg-neutral-900 p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-left space-y-1 min-h-[76px]"
                         >
                           <span className="text-[10px] font-bold text-neutral-500 uppercase block">
@@ -722,10 +1075,18 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                             {t('সাম্প্রতিক ফলাফল', 'Latest Result')}
                           </span>
                           <span className="text-base font-black tabular-nums block">
-                            {examAttempts[0] ? `${examAttempts[0].percentage}%` : '—'}
+                            {publishedExamAttempts[0]
+                              ? `${publishedExamAttempts[0].percentage}%`
+                              : examAttempts[0]
+                              ? t('মুলতুবি', 'Pending')
+                              : '—'}
                           </span>
                           <span className="text-[10px] text-neutral-500 truncate block">
-                            {examAttempts[0] ? examAttempts[0].examTitle : t('কোনো পরীক্ষা নেই', 'No attempts')}
+                            {publishedExamAttempts[0]
+                              ? publishedExamAttempts[0].examTitle
+                              : examAttempts[0]
+                              ? examAttempts[0].examTitle
+                              : t('কোনো পরীক্ষা নেই', 'No attempts')}
                           </span>
                         </button>
                       </div>
@@ -736,7 +1097,11 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           <div className="flex items-center justify-between text-[10px]">
                             <span className="font-extrabold uppercase text-[#FF9933] flex items-center gap-1">
                               <Radio className="w-3.5 h-3.5" />
-                              <span>{nextLive.status === 'live' ? t('এখন লাইভ চলছে', 'Live Now') : t('পরবর্তী লাইভ ক্লাস', 'Upcoming Live Class')}</span>
+                              <span>
+                                {(nextLive.effectiveStatus || nextLive.lifecycleStatus || nextLive.status) === 'live'
+                                  ? t('এখন লাইভ চলছে', 'Live Now')
+                                  : t('পরবর্তী লাইভ ক্লাস', 'Upcoming Live Class')}
+                              </span>
                             </span>
                             <button
                               type="button"
@@ -747,19 +1112,21 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                             </button>
                           </div>
                           <h5 className="text-xs font-extrabold">{t(nextLive.titleBn || nextLive.title, nextLive.title)}</h5>
-                          <p className="text-[10px] text-neutral-500">
-                            {nextLive.teacherName} · {nextLive.durationMinutes} min
+                          <p className="text-[10px] text-neutral-500 tabular-nums">
+                            {nextLive.teacherName} · {formatDateTimeInTz(nextLive.scheduledStartTime || nextLive.scheduledAt, mobileTz)} · {nextLive.durationMinutes}m
                           </p>
-                          {sanitizeExternalUrl(nextLive.meetUrl) && (
-                            <a
-                              href={sanitizeExternalUrl(nextLive.meetUrl)!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[42px] flex items-center justify-center rounded-xl bg-[#FF9933] text-black font-black text-xs"
-                            >
-                              {t('ক্লাসে যোগ দিন', 'Join Live Session')}
-                            </a>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLiveDetail(nextLive)}
+                            className="w-full min-h-[44px] flex items-center justify-center rounded-xl bg-[#FF9933] text-black font-black text-xs gap-1.5"
+                          >
+                            <Radio className="w-3.5 h-3.5" />
+                            <span>
+                              {nextLive.canJoinNow
+                                ? t('ক্লাসে যোগ দিন', 'Join Verified Room')
+                                : t('সেশন বিস্তারিত ও জয়েন', 'Class Details & Join')}
+                            </span>
+                          </button>
                         </div>
                       )}
 
@@ -819,8 +1186,8 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                   <FileText className="w-4 h-4 text-[#FF9933] shrink-0" />
                                   <div className="min-w-0">
                                     <p className="font-bold truncate">{t(m.titleBn || m.title, m.title)}</p>
-                                    <p className="text-[10px] text-neutral-500">
-                                      {m.subject} · {m.fileSize}
+                                    <p className="text-[10px] text-neutral-500 font-mono">
+                                      {m.subject} · {m.fileSize} · File: {(m.fileLanguage || (m.language === 'bn' ? 'bn' : 'en')).toUpperCase()}
                                     </p>
                                   </div>
                                 </div>
@@ -885,6 +1252,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                       onOpenCourse={(courseId, lessonId) => setActiveCourseView({ courseId, lessonId })}
                       onOpenExam={onOpenExam}
                       onOpenVideo={onOpenVideo}
+                      onOpenLiveDetail={lc => setSelectedLiveDetail(lc)}
                       onSelectCourseToEnroll={onSelectCourse}
                     />
                   )}
@@ -963,6 +1331,10 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           const isClosed = c.enrollmentOpen === false;
                           const lessonCount =
                             c.totalLessons || (c.syllabus || []).reduce((acc, ch) => acc + (ch.lessons?.length || 0), 0);
+                          const linkedBatch = batches.find(b => !b.archived && b.courseId === c.id);
+                          const batchOcc = linkedBatch ? (linkedBatch.enrolledCount ?? linkedBatch.studentIds?.length ?? 0) : 0;
+                          const batchCap = linkedBatch?.capacity || 0;
+                          const batchFull = Boolean(linkedBatch && batchCap > 0 && batchOcc >= batchCap);
 
                           return (
                             <div
@@ -977,6 +1349,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                 <p className="text-xs font-extrabold truncate">{t(c.titleBn || c.title, c.title)}</p>
                                 <p className="text-[10px] text-neutral-500 font-mono tabular-nums">
                                   {c.isFree || c.price === 0 ? 'FREE' : `₹${c.price}`} · {(c.syllabus || []).length} Ch · {lessonCount} L
+                                  {linkedBatch ? ` · ${batchFull ? 'BATCH FULL' : `${batchOcc}/${batchCap || '∞'} seats`}` : ''}
                                 </p>
                               </div>
                               <button
@@ -1014,7 +1387,25 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                   )}
 
                   {/* TAB 5: PHYSICS TOOLKIT */}
-                  {mobileTab === 'toolkit' && <PhysicsTools compact />}
+                  {mobileTab === 'toolkit' && (
+                    <PhysicsTools
+                      compact
+                      focusedItem={focusedToolkitItem}
+                      onOpenCourse={(courseId, lessonId) => setActiveCourseView({ courseId, lessonId })}
+                      onPracticeTopic={() => {
+                        setFocusedQuestionId(null);
+                        setMobileTab('practice');
+                      }}
+                      onOpenExam={examId => {
+                        const found = exams.find(e => e.id === examId);
+                        if (found) onOpenExam(found);
+                        else {
+                          setLearningSubTab('exams');
+                          setMobileTab('learning');
+                        }
+                      }}
+                    />
+                  )}
 
                   {/* PROFILE & SUPPORT VIEW */}
                   {mobileTab === 'profile' && (
@@ -1101,6 +1492,39 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Live Class Detail & Verified Room Modal */}
+      {selectedLiveDetail && (
+        <LiveClassDetailModal
+          liveClassId={selectedLiveDetail.id}
+          initialClass={selectedLiveDetail}
+          batches={batches}
+          courses={courses}
+          timezone={mobileTz}
+          onClose={() => setSelectedLiveDetail(null)}
+          onWatchRecording={(recId, fallbackUrl) => {
+            setSelectedLiveDetail(null);
+            const matched = recordedClasses.find(r => r.id === recId) || ({
+              id: recId,
+              title: selectedLiveDetail.title,
+              titleBn: selectedLiveDetail.titleBn || selectedLiveDetail.title,
+              subject: selectedLiveDetail.subject || 'Physics',
+              chapter: selectedLiveDetail.chapter,
+              chapterBn: selectedLiveDetail.chapterBn || selectedLiveDetail.chapter,
+              durationMinutes: selectedLiveDetail.durationMinutes,
+              videoUrl: fallbackUrl || '',
+              thumbnail: '',
+              views: 1,
+              notesAvailable: false,
+              summaryBn: selectedLiveDetail.chapterBn || selectedLiveDetail.chapter,
+              courseId: selectedLiveDetail.courseId,
+              batchId: selectedLiveDetail.batchId
+            } as RecordedClass);
+            onOpenVideo(matched, recordedClasses);
+          }}
+          onUpdated={refreshStudentState}
+        />
+      )}
     </div>
   );
 };

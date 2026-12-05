@@ -1,0 +1,895 @@
+18 prompt
+Build STEP 11 — PAYMENTS + ENROLLMENT for the PHYSICS FORWARD platform.
+This must be implemented as a real production-oriented feature connected to the existing centralized backend, database, authentication, Admin Portal, Teacher Panel, Student Mobile App, and Student Website.
+Do NOT create a separate payment database or separate enrollment system.
+The architecture must remain:
+Student Mobile App ↔ Secure Backend/API ↔ Central Database/Storage
+Student Website ↔ Secure Backend/API ↔ Central Database/Storage
+Teacher Panel ↔ Secure Backend/API ↔ Central Database/Storage
+Admin Portal ↔ Secure Backend/API ↔ Central Database/Storage
+The backend must be authoritative for prices, orders, payments, coupons, enrollment, access permissions, capacity, refunds, and financial state.
+1. Central Payment Architecture
+Create a centralized payment and commerce system supporting:
+• Courses
+• Batches
+• Paid courses
+• Free courses
+• Course/batch purchase options
+• Orders
+• Payments
+• Coupons
+• Discounts
+• Invoices/receipts
+• Refunds
+• Enrollment
+• Enrollment history
+• Payment history
+• Financial reconciliation
+Do not duplicate these records between the mobile app and website.
+Use a payment-gateway abstraction so the platform can support providers such as Razorpay, Stripe, or another supported provider when actually configured.
+IMPORTANT:
+• Do not claim that a payment gateway is connected unless credentials/configuration are actually available.
+• Build the integration layer and configuration system.
+• Keep gateway credentials and secrets server-side only.
+• Never expose secret keys in frontend/mobile code.
+• Never store raw card numbers, CVV, or other sensitive card data.
+Initially use INR (₹) as the platform currency, while designing the architecture so additional currencies can be supported later.
+--------------------
+2. Pricing System
+Extend the existing course/batch system with centralized pricing.
+Each paid course or batch may have:
+• Base price
+• Sale price
+• Currency
+• Discount amount
+• Discount percentage
+• Pricing status
+• Effective start date
+• Effective end date
+• Access duration, if configured
+• Enrollment fee, if configured
+• Tax/fee fields, if configured
+• Pricing version/history
+Never trust a price sent by the client.
+The server must determine the actual payable amount from the current valid pricing configuration.
+If a pricing version changes after an order is created, preserve the original order's financial snapshot.
+Do not overwrite historical financial records.
+--------------------
+3. Pricing Versions
+Create a pricing-version mechanism.
+When an administrator changes a course price:
+• Existing completed orders retain their original price.
+• Historical invoices retain their original values.
+• Existing enrollment records remain consistent.
+• New orders use the currently active pricing version.
+• The system records who changed the price and when.
+Audit:
+• Previous price
+• New price
+• Currency
+• Effective date
+• Administrator
+• Timestamp
+• Reason/note where appropriate
+--------------------
+4. Product and Purchase Model
+Support purchasing:
+Course Purchase
+Student purchases access to a specific course.
+Batch Purchase
+Student purchases/enrolls into a specific batch.
+Free Course
+Student can enroll without payment.
+Future Extensibility
+Design the commerce layer so additional purchasable educational products can be added later without rewriting the payment architecture.
+Every purchasable item must connect to the centralized course/program/batch structure.
+--------------------
+5. Cart and Checkout
+Implement a secure checkout flow where appropriate.
+Student can:
+• Select a course/batch
+• Review price
+• Apply coupon
+• See discount
+• See applicable taxes/fees if configured
+• See final payable amount
+• Review purchase details
+• Accept required terms
+• Start payment
+Do not allow the client to determine:
+• Final price
+• Discount amount
+• Tax amount
+• Coupon validity
+• Enrollment eligibility
+• Batch availability
+The server recalculates all of these.
+Prevent price manipulation through browser developer tools or modified API requests.
+--------------------
+6. Order Model
+Create a centralized Order entity.
+Include appropriate fields such as:
+• Order ID
+• Student ID
+• Order number
+• Items
+• Course ID
+• Batch ID where applicable
+• Pricing snapshot
+• Coupon
+• Discount
+• Tax/fee information where configured
+• Subtotal
+• Final amount
+• Currency
+• Order status
+• Payment status
+• Enrollment status
+• Gateway/provider
+• Gateway order/reference ID
+• Created timestamp
+• Updated timestamp
+• Expiration timestamp where applicable
+• Metadata
+• Audit information
+Order states should support appropriate transitions such as:
+• Pending
+• Payment Initiated
+• Paid
+• Failed
+• Cancelled
+• Expired
+• Partially Refunded
+• Refunded
+Do not permit arbitrary client-side state changes.
+--------------------
+7. Payment Model
+Create a centralized Payment entity.
+Track:
+• Payment ID
+• Order ID
+• Student ID
+• Gateway
+• Gateway payment ID
+• Gateway order ID
+• Amount
+• Currency
+• Status
+• Payment method metadata that is safe to store
+• Failure reason where available
+• Verification status
+• Created time
+• Updated time
+• Webhook information
+• Reconciliation status
+Payment statuses may include:
+• Created
+• Pending
+• Authorized
+• Captured
+• Failed
+• Cancelled
+• Refunded
+• Partially Refunded
+Use the actual gateway's documented lifecycle when a gateway is configured.
+Do not invent gateway responses.
+--------------------
+8. Server-Side Payment Verification
+This is critical.
+Never mark an order as successfully paid simply because the frontend reports success.
+The backend must verify payment through the configured payment provider.
+Implement:
+1. Checkout/order creation on the server
+2. Gateway payment initiation
+3. Gateway response handling
+4. Server-side verification
+5. Webhook verification
+6. Payment status reconciliation
+7. Order status update
+8. Enrollment activation only after verified payment
+Where supported, verify webhook signatures using the gateway's official mechanism.
+Reject invalid or tampered webhook requests.
+--------------------
+9. Webhook Idempotency
+Payment webhooks can be delivered more than once.
+Implement idempotent webhook processing.
+If the same webhook/event is received repeatedly:
+• Do not create duplicate payments.
+• Do not create duplicate orders.
+• Do not create duplicate enrollments.
+• Do not send duplicate success notifications unnecessarily.
+• Preserve the original financial state.
+Store an appropriate gateway event/reference ID and processing state.
+Use transactions/locking/unique constraints where appropriate.
+--------------------
+10. Automatic Enrollment
+After the backend confirms a successful payment:
+9. Verify payment.
+10. Mark payment successful.
+11. Mark order as paid.
+12. Create or activate the appropriate enrollment.
+13. Apply course/batch access rules.
+14. Update student learning access.
+15. Send appropriate notifications.
+16. Record the complete audit trail.
+The student should then see the purchased course in:
+• Student Mobile App
+• Student Website
+• My Learning
+• Relevant batch
+• Relevant course dashboard
+The enrollment must be the same centralized enrollment record.
+--------------------
+11. Enrollment Model
+Create a centralized Enrollment entity.
+Include:
+• Enrollment ID
+• Student ID
+• Course ID
+• Batch ID where applicable
+• Program
+• Class
+• Subject
+• Enrollment source
+• Order ID if paid
+• Payment ID if applicable
+• Enrollment status
+• Start date
+• End date
+• Access expiry where configured
+• Completion status
+• Created timestamp
+• Updated timestamp
+Enrollment sources may include:
+• Paid Purchase
+• Free Enrollment
+• Admin Enrollment
+• Teacher/authorized staff enrollment where explicitly permitted
+• Promotional Enrollment
+• Imported Enrollment
+Enrollment states may include:
+• Pending
+• Active
+• Suspended
+• Expired
+• Cancelled
+• Completed
+Access must always be enforced by the backend.
+--------------------
+12. Free Courses
+Support courses with:
+• ₹0 price
+• Free enrollment
+• Promotional free access
+A free course must not unnecessarily create a payment transaction.
+Create the appropriate enrollment directly through the backend after validating eligibility.
+The same central enrollment record must be used across website and mobile.
+--------------------
+13. Manual/Admin Enrollment
+Admin must be able to manually enroll a student without payment when authorized.
+Admin workflow:
+Student → Select Course/Batch → Review Access → Confirm Enrollment
+Require an appropriate reason/note for manual enrollment.
+Record:
+• Admin
+• Student
+• Course/batch
+• Reason
+• Timestamp
+• Previous state
+• New state
+Manual enrollment must use the same centralized Enrollment system.
+Do not create a special "admin-only" access mechanism.
+--------------------
+14. Batch Capacity
+Before creating a batch enrollment:
+• Check batch capacity.
+• Check current active enrollment count.
+• Prevent enrollment when capacity has been reached unless an authorized override is configured.
+• Record any authorized capacity override.
+Optionally support:
+Waitlist
+If enabled by Admin:
+• Student can join waitlist.
+• Waitlist position is tracked.
+• Student receives notification when a seat becomes available.
+• Enrollment occurs only through an authorized backend process.
+Do not promise automatic seat allocation unless implemented.
+--------------------
+15. Enrollment Eligibility
+Before enrollment, validate:
+• Course status
+• Batch status
+• Program
+• Class
+• Medium
+• Enrollment dates
+• Capacity
+• Existing enrollment
+• Purchase eligibility
+• Coupon eligibility where relevant
+Prevent duplicate active enrollment unless the business rules explicitly allow it.
+--------------------
+16. Coupons and Discounts
+Build a complete coupon system.
+Admin can create:
+• Coupon code
+• Description
+• Discount type
+• Percentage discount
+• Fixed amount discount
+• Minimum order value
+• Maximum discount amount
+• Start date
+• End date
+• Usage limit
+• Per-user usage limit
+• Applicable courses
+• Applicable batches
+• Applicable programs
+• Applicable classes
+• Applicable exams/products where supported
+• Active/inactive status
+Coupon validation must happen server-side.
+Prevent:
+• Expired coupon usage
+• Inactive coupon usage
+• Excess usage
+• Repeated personal usage beyond configured limit
+• Invalid course/batch usage
+• Negative payable amounts
+• Client-side discount manipulation
+The server must calculate:
+Subtotal → Eligible Discount → Applicable Tax/Fee → Final Payable Amount
+--------------------
+17. Taxes and Fees
+Create configurable fields for:
+• Tax type
+• Tax percentage
+• Tax amount
+• Platform fee
+• Processing fee
+• Other configured charges
+Do not hardcode legal/tax assumptions.
+Do not claim a specific tax treatment is legally required unless separately verified and configured by the platform owner.
+Preserve the exact financial calculation used for each completed order.
+--------------------
+18. Payment Failure and Retry
+If payment fails:
+• Keep the order/payment state accurate.
+• Do not activate paid enrollment.
+• Show a clear failure state.
+• Allow retry where appropriate.
+• Do not create duplicate active enrollments.
+• Preserve payment attempt history.
+Support multiple payment attempts for the same order where appropriate.
+Track each attempt independently while maintaining one authoritative order.
+--------------------
+19. Payment Cancellation
+If a student abandons checkout:
+• Do not activate enrollment.
+• Mark the appropriate order/payment state.
+• Allow retry if appropriate.
+• Do not falsely show the course as purchased.
+Handle browser closure/network interruption safely.
+--------------------
+20. Refund System
+Admin/authorized Finance Admin must be able to initiate:
+• Full refund
+• Partial refund
+Refund record should contain:
+• Refund ID
+• Order ID
+• Payment ID
+• Student
+• Amount
+• Currency
+• Reason
+• Requested by
+• Approved by where required
+• Gateway refund reference
+• Refund status
+• Created timestamp
+• Completed timestamp
+Possible states:
+• Requested
+• Processing
+• Completed
+• Failed
+• Cancelled
+When the payment gateway supports refunds, use the gateway's real refund mechanism.
+Do NOT simply change the UI to "Refunded" without processing/verification.
+--------------------
+21. Refund and Course Access
+Create configurable refund-access rules.
+Examples:
+• Refund immediately removes access.
+• Refund removes access after a configured period.
+• Refund keeps access where policy explicitly allows it.
+Do not hardcode a single business policy if the Admin Portal is intended to configure it.
+The backend must enforce whichever policy is configured.
+Every access change must be auditable.
+--------------------
+22. Invoices and Receipts
+Create an invoice/receipt system.
+For completed purchases provide:
+• Invoice/receipt number
+• Student information
+• Purchased course/batch
+• Order ID
+• Date
+• Price
+• Discount
+• Tax/fees if configured
+• Final amount
+• Currency
+• Payment status
+Allow the student to view/download their own invoices where supported.
+Admin/Finance users can access authorized financial records.
+Do not expose another student's invoice.
+--------------------
+23. Student Purchase History
+Add a section to the Student Website and Mobile App:
+My Purchases
+Show:
+• Order number
+• Course/batch
+• Purchase date
+• Amount
+• Payment status
+• Order status
+• Enrollment status
+• Invoice/receipt
+• Refund status where applicable
+Student can only see their own financial records.
+--------------------
+24. Student Enrollment Page
+Add:
+My Enrollments
+Show:
+• Active courses
+• Active batches
+• Upcoming courses
+• Expired enrollments
+• Completed enrollments
+• Enrollment dates
+• Access expiry where applicable
+• Course progress
+Only active/authorized enrollment should provide protected educational access.
+--------------------
+25. Admin Finance Dashboard
+Extend the Admin Portal with a secure Finance section.
+Show real backend-derived information such as:
+• Total orders
+• Paid orders
+• Failed payments
+• Pending payments
+• Refunds
+• Active enrollments
+• Free enrollments
+• Coupon usage
+• Sales by course
+• Sales by batch
+• Sales by program
+• Sales by date
+• Payment gateway status
+• Reconciliation status
+IMPORTANT:
+Never display fake revenue numbers.
+If no real financial records exist, show:
+• 0
+• Empty states
+• "No data yet"
+Do not generate sample revenue that could be mistaken for real business data.
+--------------------
+26. Financial Filters
+Admin/Finance Admin should be able to filter by:
+• Date range
+• Course
+• Batch
+• Program
+• Class
+• Student
+• Payment status
+• Order status
+• Refund status
+• Coupon
+• Payment gateway
+• Currency
+Respect role permissions.
+--------------------
+27. Financial Exports
+Where implemented, support secure exports such as:
+• Orders
+• Payments
+• Refunds
+• Enrollments
+• Coupon usage
+• Invoices
+Exports must respect the user's permissions.
+Log sensitive exports in the audit system.
+--------------------
+28. Reconciliation
+Build a reconciliation foundation.
+The system should be able to compare:
+Internal records ↔ Payment gateway records
+Identify possible:
+• Missing payment
+• Duplicate payment
+• Incorrect status
+• Unprocessed webhook
+• Refund mismatch
+• Amount mismatch
+Do not automatically alter financial records based solely on an unverified reconciliation result.
+Provide an authorized review workflow.
+--------------------
+29. Notifications
+After appropriate payment events, support notifications for:
+Successful Payment
+• Payment successful
+• Order confirmed
+• Enrollment activated
+Failed Payment
+• Payment failed
+• Retry option
+Refund
+• Refund requested
+• Refund completed
+• Refund failed
+Enrollment
+• Course enrollment confirmed
+• Batch enrollment confirmed
+• Access expiry reminders where configured
+Support notification channels already available in the platform.
+Email/SMS/WhatsApp integrations must only be used when actually configured.
+Do not claim messages were sent if no provider is connected.
+--------------------
+30. Role Permissions
+Super Admin
+Full financial and enrollment control.
+Finance Admin
+Payments, orders, refunds, invoices, reconciliation, financial reporting.
+Admin
+Enrollment and permitted commerce operations according to assigned permissions.
+Academic Admin
+Academic enrollment operations where permitted, but no unrestricted financial access.
+Content Manager
+No financial access by default.
+Teacher
+No financial access by default.
+Teachers may see only enrollment/student information necessary for their assigned courses/batches.
+Support Staff
+Only explicitly permitted order/enrollment support information.
+Implement server-side authorization for every financial and enrollment endpoint.
+--------------------
+31. Security Requirements
+Implement:
+• Server-side authorization
+• Object-level access control
+• Secure authentication
+• MFA for admins
+• Rate limiting
+• Input validation
+• Injection protection
+• CSRF protection where applicable
+• XSS protection
+• Secure cookies/tokens
+• CORS configuration
+• Secure headers
+• Idempotency
+• Transaction integrity
+• Audit logging
+• Secure webhook verification
+• Secret management
+• No secrets in client code
+• No raw card storage
+• Least-privilege access
+• Re-authentication for critical financial actions where appropriate
+Use private storage for financial documents where appropriate.
+Never expose another user's financial records through predictable IDs.
+Protect against IDOR and privilege escalation.
+--------------------
+32. Audit Logs
+Every important financial/enrollment action must be auditable.
+Record:
+• Actor
+• Role
+• Action
+• Object type
+• Object ID
+• Previous state where appropriate
+• New state
+• Amount where relevant
+• Timestamp
+• Success/failure
+• Relevant security metadata
+Important events include:
+• Price changes
+• Coupon creation/editing
+• Order creation
+• Payment verification
+• Payment failure
+• Enrollment creation
+• Enrollment cancellation
+• Manual enrollment
+• Refund request
+• Refund approval
+• Refund completion
+• Refund failure
+• Access changes
+• Financial exports
+• Configuration changes
+Audit logs must not be editable by ordinary admins.
+--------------------
+33. Mobile App Integration
+Update the Student Mobile App to support:
+• Course price display
+• Enrollment options
+• Checkout initiation
+• Payment status
+• Purchase confirmation
+• My Purchases
+• My Enrollments
+• Invoices/receipts
+• Coupon application
+• Payment failure/retry
+• Refund status where appropriate
+All data comes from the same backend.
+Do not implement a separate mobile payment database.
+--------------------
+34. Website Integration
+Update the Student Website with:
+• Course pricing
+• Batch pricing
+• Purchase buttons
+• Secure checkout
+• Coupon entry
+• Payment status
+• Enrollment confirmation
+• My Purchases
+• My Enrollments
+• Invoice/receipt access
+Public course pages should display only published pricing.
+Unpublished/expired products must follow backend visibility rules.
+--------------------
+35. Access Enforcement
+The backend must determine whether a student has access to:
+• Course
+• Batch
+• Lesson
+• Video
+• Material
+• Assignment
+• Exam
+• Recording
+• Live class
+A student must never gain paid content simply by changing frontend URLs or API parameters.
+Every protected resource must verify authorization.
+--------------------
+36. Admin Commerce Management
+Add Admin Portal sections:
+• Orders
+• Payments
+• Enrollments
+• Coupons
+• Refunds
+• Invoices
+• Pricing
+• Finance Dashboard
+• Reconciliation
+Support:
+• Search
+• Filter
+• Sort
+• Pagination
+• View details
+• Export where permitted
+• Status management
+• Audit history
+Use confirmation dialogs for destructive or financially significant actions.
+--------------------
+37. No Fake Payment Behavior
+This is mandatory.
+Do NOT:
+• Simulate successful payments in production flows.
+• Automatically mark orders as paid without verification.
+• Generate fake transaction IDs.
+• Generate fake revenue.
+• Create fake gateway responses.
+• Pretend a refund happened.
+• Pretend a webhook was received.
+• Pretend an invoice was legally generated if the required configuration is missing.
+If the payment gateway is not configured yet, clearly show a configuration state and provide the integration-ready architecture.
+--------------------
+38. Data Integrity
+Use database constraints and transactions where appropriate.
+Guarantee:
+• One verified payment cannot create multiple active enrollments unintentionally.
+• Duplicate webhook events are harmless.
+• Duplicate checkout submissions do not create duplicate purchases unintentionally.
+• Historical orders remain immutable except through authorized correction mechanisms.
+• Refund totals cannot exceed captured payment amounts.
+• Coupon usage is consistent.
+• Batch capacity is respected.
+• Enrollment and payment state remain consistent.
+Use idempotency keys for appropriate payment/order operations.
+--------------------
+39. API Design
+Create secure backend APIs for:
+• Pricing
+• Checkout
+• Orders
+• Payments
+• Payment verification
+• Webhooks
+• Coupons
+• Enrollment
+• Refunds
+• Invoices
+• Purchase history
+• Finance analytics
+• Reconciliation
+Use consistent validation and error responses.
+Never trust client-provided:
+• Price
+• Discount
+• Payment status
+• Enrollment status
+• User role
+• Course access
+• Refund status
+--------------------
+40. Bengali and English
+Payment and enrollment interfaces must support:
+• Bengali
+• English
+Do not translate or alter financial numbers incorrectly.
+Currency should remain clearly displayed as INR/₹.
+All validation/error messages should be localized where the platform's language system supports it.
+--------------------
+41. Performance
+Optimize:
+• Course pricing queries
+• Checkout creation
+• Coupon validation
+• Enrollment checks
+• Purchase history
+• Finance dashboard
+• Payment webhook processing
+Avoid unnecessary database queries.
+Use indexes for:
+• Student ID
+• Order ID
+• Payment ID
+• Gateway reference
+• Course ID
+• Batch ID
+• Enrollment ID
+• Coupon code
+• Created date
+• Status
+Use caching only where safe and ensure financial state remains authoritative.
+--------------------
+42. Testing
+Create comprehensive automated and integration tests.
+Test at minimum:
+Successful Payment
+Admin creates paid course
+→ Student opens course
+→ Correct price appears
+→ Student starts checkout
+→ Server creates order
+→ Payment gateway flow
+→ Verified payment
+→ Order becomes paid
+→ Enrollment becomes active
+→ Course appears in My Learning
+→ Website and Mobile App show the same enrollment
+→ Invoice/receipt becomes available
+→ Notification is triggered if configured
+Failed Payment
+Checkout
+→ Payment fails
+→ Order remains unpaid
+→ Enrollment is not activated
+→ Student can retry
+Duplicate Webhook
+Same webhook received twice
+→ Only one valid payment state
+→ Only one enrollment
+→ No duplicate notifications
+Coupon
+Valid coupon
+→ Correct discount
+Expired coupon
+→ Rejected
+Invalid coupon
+→ Rejected
+Usage limit reached
+→ Rejected
+Course-restricted coupon
+→ Rejected outside allowed course
+Batch Capacity
+Batch full
+→ New enrollment rejected or waitlisted according to configuration
+Manual Enrollment
+Admin enrolls student
+→ Central enrollment created
+→ Student receives access on website and mobile
+Refund
+Refund requested
+→ Gateway refund processed where configured
+→ Refund state updated
+→ Access behavior follows configured policy
+Security
+Attempt to modify price from client
+→ Server rejects manipulation
+Attempt to access another student's order
+→ Authorization failure
+Attempt to activate enrollment without payment
+→ Rejected
+Invalid webhook signature
+→ Rejected
+Unauthorized refund
+→ Rejected
+Teacher attempts financial access
+→ Rejected unless explicitly permitted
+Synchronization
+Purchase on website
+→ Mobile App reflects enrollment
+Purchase through supported mobile flow
+→ Website reflects enrollment
+Admin changes pricing
+→ New checkout uses updated price
+Admin changes enrollment
+→ Both clients reflect the new state.
+--------------------
+43. Acceptance Criteria
+STEP 11 is complete only when:
+• Central payment architecture exists.
+• Central Order model exists.
+• Central Payment model exists.
+• Central Enrollment model exists.
+• Pricing is backend-authoritative.
+• Pricing history is preserved.
+• Coupon system works server-side.
+• Payment verification is server-side.
+• Webhook signature verification is implemented where supported.
+• Webhook processing is idempotent.
+• Successful verified payment activates enrollment.
+• Failed payment does not activate paid enrollment.
+• Free enrollment works.
+• Manual/admin enrollment works.
+• Batch capacity is enforced.
+• Refund workflow exists.
+• Invoice/receipt workflow exists.
+• Student purchase history exists.
+• Student enrollment history exists.
+• Admin finance dashboard uses real backend data.
+• No fake financial metrics exist.
+• Mobile and website use the same enrollment records.
+• Access control is backend enforced.
+• Role permissions are enforced server-side.
+• Financial actions are audited.
+• No raw card data is stored.
+• Gateway secrets are server-side only.
+• No direct client database access exists.
+• Payment retries are safe.
+• Duplicate payment/webhook scenarios are safe.
+• Reconciliation foundation exists.
+• Bengali/English support is integrated.
+• Security tests pass.
+• Integration tests pass.
+• Existing Steps 1–10 continue to work without regression.
+After implementation, provide a concise technical summary of:
+17. Database/entities added or modified
+18. APIs/endpoints added
+19. Payment gateway integration status
+20. Order/payment/enrollment state machines
+21. Security controls implemented
+22. Admin Portal changes
+23. Student Website changes
+24. Student Mobile App changes
+25. Tests completed
+26. Any configuration that still requires real gateway credentials or external provider setup
+Do not claim production payment processing is active unless the real provider credentials and required configuration have actually been supplied and verified.

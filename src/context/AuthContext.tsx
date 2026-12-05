@@ -6,6 +6,7 @@ import { api, getAuthToken, setAuthToken } from '../services/api';
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
+  authReady: boolean;
   role: UserRole;
   authError: string | null;
   login: (
@@ -37,6 +38,7 @@ const ADMIN_ROLES: UserRole[] = [
 const AuthContext = createContext<AuthContextType>({
   user: null,
   isAuthenticated: false,
+  authReady: true,
   role: 'student',
   authError: null,
   login: async () => false,
@@ -62,6 +64,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return INITIAL_USERS[2];
   });
+  const [authReady, setAuthReady] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,32 +77,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Verify or obtain initial server Bearer token cleanly on mount
   useEffect(() => {
+    let active = true;
     const initSession = async () => {
-      const existingToken = getAuthToken();
-      if (existingToken) {
-        try {
-          const res = await api.getMe();
-          if (res?.user) {
-            setUser(res.user);
-            return;
+      try {
+        const existingToken = getAuthToken();
+        if (existingToken) {
+          try {
+            const res = await api.getMe();
+            if (res?.user) {
+              if (active) setUser(res.user);
+              return;
+            }
+          } catch {
+            setAuthToken(null);
           }
-        } catch {
-          setAuthToken(null);
         }
-      }
-      if (user) {
-        try {
-          const demo = await api.demoSwitch(user.role);
-          if (demo?.token && demo?.user) {
-            setAuthToken(demo.token);
-            setUser(demo.user);
+        if (user) {
+          try {
+            const demo = await api.demoSwitch(user.role);
+            if (demo?.token && demo?.user) {
+              setAuthToken(demo.token);
+              if (active) setUser(demo.user);
+            }
+          } catch {
+            // Offline preview fallback remains graceful
           }
-        } catch {
-          // Offline preview fallback remains graceful
         }
+      } finally {
+        if (active) setAuthReady(true);
       }
     };
     initSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const refreshUser = async () => {
@@ -155,7 +166,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     if (getAuthToken()) {
-      api.logout().catch(() => {});
+      let deviceId: string | undefined;
+      let pushTokenRef: string | undefined;
+      try {
+        deviceId = localStorage.getItem('pf_registered_device_id') || undefined;
+        pushTokenRef = localStorage.getItem('pf_push_token_ref') || undefined;
+      } catch {
+        // ignore storage errors
+      }
+      api.logout({ deviceId, pushTokenRef }).catch(() => {});
     }
     setAuthToken(null);
     setAuthError(null);
@@ -164,6 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const switchRole = async (newRole: UserRole) => {
     setAuthError(null);
+    setAuthReady(false);
     try {
       const res = await api.demoSwitch(newRole);
       if (res?.token && res?.user) {
@@ -173,6 +193,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch {
       // fallback if server unreachable
+    } finally {
+      setAuthReady(true);
     }
     const matched = INITIAL_USERS.find(u => u.role === newRole);
     if (matched) setUser(matched);
@@ -214,6 +236,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         isAuthenticated: !!user,
+        authReady,
         role: user?.role || 'student',
         authError,
         login,

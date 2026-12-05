@@ -16,7 +16,10 @@ import {
   BarChart3,
   FileText,
   Play,
-  ShieldCheck
+  ShieldCheck,
+  WifiOff,
+  RefreshCw,
+  Lock
 } from 'lucide-react';
 
 interface ExamPortalProps {
@@ -32,13 +35,17 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
   const [hasStarted, setHasStarted] = useState(false);
   const [startingExam, setStartingExam] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [wasResumed, setWasResumed] = useState(false);
   const [activeExamData, setActiveExamData] = useState<Exam>(exam);
   const [solutionQuestions, setSolutionQuestions] = useState<Question[]>(exam.questions || []);
 
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [maxReachedIdx, setMaxReachedIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string | number | boolean | string[]>>({});
   const [markedForReview, setMarkedForReview] = useState<Record<string, boolean>>({});
   const [timeLeftSeconds, setTimeLeftSeconds] = useState(Math.max(60, exam.durationMinutes * 60));
+  const [syncState, setSyncState] = useState<'synced' | 'saving' | 'queued'>('synced');
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -46,9 +53,11 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submitLockRef = useRef(false);
+  const draftStorageKey = `pf_exam_draft_${user?.id || 'anon'}_${exam.id}`;
 
   const questions = activeExamData.questions || [];
   const currentQ: Question | undefined = questions[currentIdx] || questions[0];
+  const isSequentialNav = activeExamData.allowedNavigation === 'sequential';
 
   const handleStartExamSession = async () => {
     setStartingExam(true);
@@ -57,8 +66,24 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
       const res = await api.startExam(exam.id);
       if (res?.exam) setActiveExamData(res.exam);
       if (res?.session) {
-        setAnswers(res.session.answers || {});
-        setMarkedForReview(res.session.markedForReview || {});
+        setSessionId(res.session.id);
+        setWasResumed(Boolean(res.resumed));
+        let initialAnswers = res.session.answers || {};
+        let initialMarked = res.session.markedForReview || {};
+        try {
+          const cachedRaw = localStorage.getItem(draftStorageKey);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached?.sessionId === res.session.id && cached?.answers) {
+              initialAnswers = { ...initialAnswers, ...cached.answers };
+              initialMarked = { ...initialMarked, ...(cached.markedForReview || {}) };
+            }
+          }
+        } catch {
+          // ignore localStorage parse issue
+        }
+        setAnswers(initialAnswers);
+        setMarkedForReview(initialMarked);
       }
       if (typeof res?.remainingSeconds === 'number') {
         setTimeLeftSeconds(Math.max(1, res.remainingSeconds));
@@ -89,16 +114,56 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
     return () => clearInterval(interval);
   }, [hasStarted, attemptResult]);
 
-  // Persist in-progress state to backend on changes
+  // Retry queued offline state every 8s when offline_queued
+  useEffect(() => {
+    if (!hasStarted || attemptResult || syncState !== 'queued') return;
+    const retryInterval = setInterval(() => {
+      flushServerStateSave(answers, markedForReview);
+    }, 8000);
+    return () => clearInterval(retryInterval);
+  }, [hasStarted, attemptResult, syncState, answers, markedForReview, sessionId]);
+
+  const flushServerStateSave = async (
+    nextAnswers: Record<string, string | number | boolean | string[]>,
+    nextMarked: Record<string, boolean>
+  ) => {
+    if (!hasStarted || attemptResult) return;
+    setSyncState('saving');
+    try {
+      const res = await api.saveExamState(exam.id, nextAnswers, nextMarked, sessionId);
+      if (typeof res?.remainingSeconds === 'number') {
+        setTimeLeftSeconds(Math.max(0, res.remainingSeconds));
+      }
+      setSyncState('synced');
+      try {
+        localStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore
+      }
+    } catch {
+      setSyncState('queued');
+    }
+  };
+
+  // Persist in-progress state to backend & localStorage queue on changes
   const scheduleServerStateSave = (
     nextAnswers: Record<string, string | number | boolean | string[]>,
     nextMarked: Record<string, boolean>
   ) => {
     if (!hasStarted || attemptResult) return;
+    try {
+      localStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({ sessionId, answers: nextAnswers, markedForReview: nextMarked, savedAt: Date.now() })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+    setSyncState('saving');
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
-      api.saveExamState(exam.id, nextAnswers, nextMarked).catch(() => {});
-    }, 600);
+      flushServerStateSave(nextAnswers, nextMarked);
+    }, 550);
   };
 
   useEffect(() => {
@@ -112,6 +177,13 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
     const m = Math.floor(safe / 60);
     const s = safe % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const navigateToQuestion = (targetIdx: number) => {
+    if (targetIdx < 0 || targetIdx >= questions.length) return;
+    if (isSequentialNav && targetIdx > maxReachedIdx + 1) return;
+    setCurrentIdx(targetIdx);
+    setMaxReachedIdx(prev => Math.max(prev, targetIdx));
   };
 
   const setAnswerForCurrent = (val: string | number | boolean | string[]) => {
@@ -164,17 +236,23 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
     try {
       const res = await api.submitExam({
         examId: exam.id,
+        sessionId,
         studentId: user?.id || 'user-student-rahul',
         studentName: user?.name || 'Student',
         answers
       });
 
       if (res.success && res.attempt) {
+        try {
+          localStorage.removeItem(draftStorageKey);
+        } catch {
+          // ignore
+        }
         if (Array.isArray(res.questionsWithSolutions) && res.questionsWithSolutions.length > 0) {
           setSolutionQuestions(res.questionsWithSolutions);
         }
         setAttemptResult(res.attempt);
-        if (res.attempt.passed) {
+        if (res.attempt.passed && (!res.attempt.resultStatus || res.attempt.resultStatus === 'published')) {
           try {
             confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
           } catch {
@@ -302,9 +380,71 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
     );
   }
 
-  // 2. RESULT SCORECARD & SOLUTIONS SCREEN
+  // 2. RESULT SCORECARD & SOLUTIONS SCREEN (Publication-Gated)
   if (attemptResult) {
-    const displayedQuestions = solutionQuestions.length > 0 ? solutionQuestions : questions;
+    const isResultPublished = !attemptResult.resultStatus || attemptResult.resultStatus === 'published';
+    if (!isResultPublished) {
+      return (
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl p-6 sm:p-8 border border-neutral-200 dark:border-neutral-800 shadow-md space-y-5 text-center">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-950/40 flex items-center justify-center text-[#FF9933]">
+            <ShieldCheck className="w-8 h-8" />
+          </div>
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <span className="inline-block px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-[#FF9933] text-[11px] font-extrabold uppercase">
+              {attemptResult.evaluationStatus === 'pending_manual'
+                ? t('শিক্ষক মূল্যায়নের অপেক্ষায়', 'Pending Manual Evaluation')
+                : t('ফলাফল প্রকাশের অপেক্ষায়', 'Results Pending Release')}
+            </span>
+            <h2 className="text-xl font-black text-neutral-900 dark:text-white pt-1">
+              {t('তোমার উত্তরপত্র সফলভাবে জমা হয়েছে!', 'Your Exam Response Has Been Submitted!')}
+            </h2>
+            <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+              {t(
+                'শিক্ষক লিখিত উত্তর মূল্যায়ন করে এবং ফলাফল প্রকাশ করার পর তোমার স্কোর ও সমাধান এখানে দেখা যাবে।',
+                'Your score, percentage, and question-wise solutions will appear once the teacher completes evaluation and publishes results.'
+              )}
+            </p>
+          </div>
+
+          <div className="max-w-sm mx-auto bg-neutral-50 dark:bg-neutral-800/70 p-4 rounded-xl border border-neutral-200 dark:border-neutral-700 text-xs space-y-1.5 tabular-nums">
+            <div className="flex justify-between">
+              <span className="text-neutral-500">{t('পরীক্ষা:', 'Exam:')}</span>
+              <span className="font-bold text-neutral-900 dark:text-white">{exam.titleBn || exam.title}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-neutral-500">{t('ব্যয়িত সময়:', 'Time Taken:')}</span>
+              <span className="font-bold text-neutral-900 dark:text-white">
+                {formatTimer(attemptResult.timeTakenSeconds || 0)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-neutral-500">{t('জমার সময়:', 'Submitted At:')}</span>
+              <span className="font-bold text-neutral-900 dark:text-white">
+                {new Date(attemptResult.submittedAt).toLocaleString()}
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-2">
+            <button
+              onClick={onExit}
+              className="min-h-[44px] px-6 py-2.5 bg-[#FF9933] text-black font-black text-xs rounded-xl hover:bg-[#ffaa55] transition-all"
+            >
+              {t('ড্যাশবোর্ডে ফিরে যান', 'Return to Portal')}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const displayedQuestions =
+      attemptResult.questionSnapshots && attemptResult.questionSnapshots.length > 0
+        ? attemptResult.questionSnapshots
+        : solutionQuestions.length > 0
+        ? solutionQuestions
+        : questions;
+    const allowSolutions = activeExamData.showExplanations !== false;
+
     return (
       <div className="bg-white dark:bg-neutral-900 rounded-2xl p-4 sm:p-6 border border-neutral-200 dark:border-neutral-800 shadow-md space-y-6">
         <div
@@ -394,7 +534,8 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
           </div>
         )}
 
-        {/* Detailed Solutions */}
+        {/* Detailed Solutions (when permitted by exam settings) */}
+        {allowSolutions && (
         <div className="space-y-3">
           <h4 className="text-xs sm:text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
             <FileText className="w-4 h-4 text-[#FF9933]" />
@@ -491,6 +632,7 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
             })}
           </div>
         </div>
+        )}
 
         <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex justify-end">
           <button
@@ -521,15 +663,45 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
       {/* Top Header */}
       <div className="bg-[#111111] text-white p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0 flex-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF9933]">
-            {exam.subject} · {exam.classLevel}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF9933]">
+              {exam.subject} · {exam.classLevel}
+            </span>
+            {wasResumed && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-[#FF9933] text-[10px] font-bold">
+                {t('সেশন পুনরুদ্ধার', 'Resumed Session')}
+              </span>
+            )}
+            {isSequentialNav && (
+              <span className="px-2 py-0.5 rounded-full bg-neutral-800 text-neutral-300 text-[10px] font-bold">
+                {t('ধারাবাহিক নেভিগেশন', 'Sequential')}
+              </span>
+            )}
+          </div>
           <h3 className="text-sm sm:text-base font-bold text-white truncate mt-0.5">
             {lang === 'bn' ? exam.titleBn || exam.title : exam.title}
           </h3>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {syncState === 'queued' ? (
+            <button
+              type="button"
+              onClick={() => flushServerStateSave(answers, markedForReview)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[11px] font-bold"
+              title="Tap to retry sync"
+            >
+              <WifiOff className="w-3.5 h-3.5" />
+              <span>{t('সিঙ্ক বাকি (Retry)', 'Waiting to Sync')}</span>
+              <RefreshCw className="w-3 h-3" />
+            </button>
+          ) : (
+            <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-neutral-800/80 border border-neutral-700 text-[11px] font-semibold text-emerald-400">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{syncState === 'saving' ? t('সংরক্ষণ হচ্ছে...', 'Saving...') : t('সার্ভারে সংরক্ষিত', 'Saved')}</span>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 bg-neutral-800 px-3 py-1.5 rounded-xl border border-neutral-700">
             <Clock className={`w-4 h-4 ${timeLeftSeconds < 300 ? 'text-red-400' : 'text-[#FF9933]'}`} />
             <span className={`font-mono tabular-nums font-bold text-xs sm:text-sm ${timeLeftSeconds < 300 ? 'text-red-400' : 'text-white'}`}>
@@ -724,7 +896,7 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
             <div className="flex items-center gap-2">
               <button
                 disabled={currentIdx === 0}
-                onClick={() => setCurrentIdx(prev => Math.max(0, prev - 1))}
+                onClick={() => navigateToQuestion(currentIdx - 1)}
                 className="min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold disabled:opacity-40 flex items-center gap-1"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -732,7 +904,7 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
               </button>
               <button
                 disabled={currentIdx === questions.length - 1}
-                onClick={() => setCurrentIdx(prev => Math.min(questions.length - 1, prev + 1))}
+                onClick={() => navigateToQuestion(currentIdx + 1)}
                 className="min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold disabled:opacity-40 flex items-center gap-1"
               >
                 {t('পরবর্তী', 'Next')}
@@ -749,7 +921,7 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
               </button>
               <button
                 onClick={() => {
-                  if (currentIdx < questions.length - 1) setCurrentIdx(prev => prev + 1);
+                  if (currentIdx < questions.length - 1) navigateToQuestion(currentIdx + 1);
                   else setShowSubmitModal(true);
                 }}
                 className="min-h-[44px] px-4 py-2 bg-[#111111] dark:bg-[#FF9933] text-white dark:text-black text-xs font-black rounded-xl"
@@ -763,28 +935,52 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
         {/* Question Palette */}
         <div className="p-4 sm:p-5 bg-neutral-50 dark:bg-neutral-950/60 flex flex-col justify-between gap-4">
           <div className="space-y-3">
-            <h4 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-              {t('প্রশ্ন প্যালেট', 'Question Palette')}
-            </h4>
+            <div className="flex items-center justify-between">
+              <h4 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                {t('প্রশ্ন প্যালেট', 'Question Palette')}
+              </h4>
+              {isSequentialNav && (
+                <span className="text-[10px] font-bold text-[#FF9933]">Sequential</span>
+              )}
+            </div>
             <div className="grid grid-cols-5 gap-2">
               {questions.map((q, idx) => {
                 const isAnswered = isQuestionAnswered(q.id);
                 const isReviewed = markedForReview[q.id];
                 const isCurrent = idx === currentIdx;
+                const isLocked = isSequentialNav && idx > maxReachedIdx + 1;
 
                 let badgeClass = 'bg-white dark:bg-neutral-800 border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200';
-                if (isAnswered) badgeClass = 'bg-emerald-600 text-white border-emerald-600';
-                if (isReviewed) badgeClass = 'bg-purple-600 text-white border-purple-600';
+                let statusSuffix = '';
+                if (isAnswered) {
+                  badgeClass = 'bg-emerald-600 text-white border-emerald-600';
+                  statusSuffix = '✓';
+                }
+                if (isReviewed) {
+                  badgeClass = 'bg-purple-600 text-white border-purple-600';
+                  statusSuffix = '★';
+                }
+                if (isLocked) {
+                  badgeClass = 'bg-neutral-100 dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 text-neutral-400 opacity-60 cursor-not-allowed';
+                }
 
                 return (
                   <button
                     key={q.id}
-                    onClick={() => setCurrentIdx(idx)}
-                    className={`min-h-[40px] rounded-xl text-xs font-mono font-bold border transition-all flex items-center justify-center ${badgeClass} ${
+                    type="button"
+                    disabled={isLocked}
+                    aria-label={`Question ${idx + 1}: ${isReviewed ? 'Marked for review' : isAnswered ? 'Answered' : isLocked ? 'Locked' : 'Unanswered'}`}
+                    onClick={() => navigateToQuestion(idx)}
+                    className={`min-h-[42px] rounded-xl text-xs font-mono font-bold border transition-all flex items-center justify-center gap-0.5 ${badgeClass} ${
                       isCurrent ? 'ring-2 ring-[#FF9933] ring-offset-1' : ''
                     }`}
                   >
-                    {idx + 1}
+                    <span>{idx + 1}</span>
+                    {isLocked ? (
+                      <Lock className="w-2.5 h-2.5" />
+                    ) : statusSuffix ? (
+                      <span className="text-[9px]">{statusSuffix}</span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -792,15 +988,15 @@ export const ExamPortal: React.FC<ExamPortalProps> = ({ exam, onExit, compactMob
 
             <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-[11px] text-neutral-600 dark:text-neutral-400 tabular-nums">
               <div className="flex items-center justify-between">
-                <span>{t('উত্তর সম্পন্ন', 'Answered')}</span>
+                <span>✓ {t('উত্তর সম্পন্ন', 'Answered')}</span>
                 <span className="font-bold text-emerald-600">{answeredCount}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>{t('পুনর্বিবেচনা', 'Marked for Review')}</span>
+                <span>★ {t('পুনর্বিবেচনা', 'Marked for Review')}</span>
                 <span className="font-bold text-purple-600">{markedCount}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>{t('বাকি আছে', 'Unanswered')}</span>
+                <span>○ {t('বাকি আছে', 'Unanswered')}</span>
                 <span className="font-bold">{questions.length - answeredCount}</span>
               </div>
             </div>

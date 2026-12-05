@@ -4,13 +4,17 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { api } from '../../services/api';
 import { MobileSocialConnect } from '../social/OfficialSocialChannels';
+import { NotificationPreferencesPanel } from '../student/NotificationPreferencesPanel';
 import {
   AppSettings,
   Board,
   ClassLevel,
   Medium,
   Course,
-  UserSession
+  UserSession,
+  Enrollment,
+  PaymentOrder,
+  InvoiceRecord
 } from '../../types';
 import {
   User as UserIcon,
@@ -27,7 +31,10 @@ import {
   KeyRound,
   Camera,
   Sun,
-  Moon
+  Moon,
+  Receipt,
+  RefreshCw,
+  X
 } from 'lucide-react';
 
 interface MobileProfileSupportTabProps {
@@ -46,7 +53,7 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
   courses
 }) => {
   const { user, logout, refreshUser } = useAuth();
-  const { t, lang, setLanguage } = useLanguage();
+  const { t, lang, languages, setLanguage } = useLanguage();
   const { resolvedTheme, toggleTheme } = useTheme();
 
   // Editable Profile State
@@ -78,6 +85,15 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
   const [enqMsg, setEnqMsg] = useState('');
   const [enqSent, setEnqSent] = useState(false);
 
+  // Commerce History (Enrollments, Orders, Invoices)
+  const [myEnrollments, setMyEnrollments] = useState<Enrollment[]>([]);
+  const [myOrders, setMyOrders] = useState<PaymentOrder[]>([]);
+  const [myInvoices, setMyInvoices] = useState<InvoiceRecord[]>([]);
+  const [commerceBusyId, setCommerceBusyId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
+  const [commerceMsg, setCommerceMsg] = useState<string | null>(null);
+
   useEffect(() => {
     setName(user?.name || '');
     setPhone(user?.phone || '');
@@ -97,8 +113,24 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
     }
   };
 
+  const loadCommerce = async () => {
+    try {
+      const [enr, ords, invs] = await Promise.all([
+        api.getEnrollments().catch(() => []),
+        api.getOrders().catch(() => []),
+        api.getInvoices().catch(() => [])
+      ]);
+      setMyEnrollments(Array.isArray(enr) ? enr : []);
+      setMyOrders(Array.isArray(ords) ? ords : []);
+      setMyInvoices(Array.isArray(invs) ? invs : []);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     loadSessions();
+    loadCommerce();
   }, [user?.id]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -297,25 +329,216 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
           </p>
         </div>
 
-        {/* App Theme & Language Controls */}
-        <div className="grid grid-cols-2 gap-2 pt-1">
+        {/* App Theme & Synced Language Controls */}
+        <div className="space-y-2 pt-1">
           <button
             type="button"
             onClick={toggleTheme}
-            className="min-h-[40px] px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-xs font-bold flex items-center justify-center gap-1.5"
+            className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-xs font-bold flex items-center justify-center gap-1.5"
           >
             {resolvedTheme === 'dark' ? <Sun className="w-3.5 h-3.5 text-[#FF9933]" /> : <Moon className="w-3.5 h-3.5" />}
             <span>{resolvedTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setLanguage(lang === 'bn' ? 'en' : 'bn')}
-            className="min-h-[40px] px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-xs font-bold"
-          >
-            {lang === 'bn' ? 'Switch to English' : 'বাংলা ভাষা'}
-          </button>
+          <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-bold text-neutral-500">
+              <span>{t('অ্যাপ ও ওয়েবসাইটের ভাষা', 'Preferred Account Language')}</span>
+              <span>{t('ওয়েব + অ্যাপে সিঙ্ক', 'Synced')}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {languages.filter(l => l.active).map(l => (
+                <button
+                  key={l.code}
+                  type="button"
+                  onClick={() => setLanguage(l.code, 'mobile')}
+                  className={`flex-1 min-h-[36px] px-2.5 rounded-lg text-xs font-bold transition-colors ${
+                    lang === l.code
+                      ? 'bg-[#FF9933] text-black'
+                      : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
+                  }`}
+                >
+                  {l.nativeName}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
+
+      {/* 1B. My Enrollments & Purchases (Synced with Web) */}
+      <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800 space-y-3 text-xs">
+        <div className="flex items-center justify-between">
+          <h5 className="font-extrabold flex items-center gap-1.5">
+            <Receipt className="w-4 h-4 text-[#FF9933]" />
+            <span>{t('আমার এনরোলমেন্ট ও অর্ডার', 'My Enrollments & Purchases')}</span>
+          </h5>
+          <button
+            type="button"
+            onClick={loadCommerce}
+            className="p-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-500"
+            title="Refresh purchases"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {commerceMsg && <p className="text-[11px] font-bold text-[#FF9933]">{commerceMsg}</p>}
+
+        {myEnrollments.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold uppercase text-neutral-500">{t('এনরোলমেন্ট স্ট্যাটাস', 'Enrollments')}</p>
+            {myEnrollments.map(enr => {
+              const c = courses.find(x => x.id === enr.courseId);
+              return (
+                <div key={enr.id} className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{c ? t(c.titleBn || c.title, c.title) : enr.courseId}</p>
+                    <p className="text-[10px] text-neutral-500">
+                      {enr.batchName ? `${enr.batchName} · ` : ''}{enr.source || 'paid'}
+                    </p>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
+                    enr.status === 'active' || enr.status === 'completed'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : enr.status === 'pending'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                      : 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                  }`}>
+                    {enr.status}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <p className="text-[10px] font-bold uppercase text-neutral-500">{t('পেমেন্ট ও ইনভয়েস', 'Orders & Invoices')} ({myOrders.length})</p>
+          {myOrders.length === 0 ? (
+            <p className="text-[11px] text-neutral-500">{t('কোনো অর্ডার পাওয়া যায়নি।', 'No purchase records yet.')}</p>
+          ) : (
+            myOrders.map(ord => {
+              const isUnpaid = ['pending', 'initiated', 'failed'].includes(ord.status);
+              const inv = myInvoices.find(i => i.orderId === ord.id || i.invoiceNumber === ord.invoiceNumber);
+              return (
+                <div key={ord.id} className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 space-y-2 text-[11px]">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold truncate">{ord.courseTitle}</p>
+                      <p className="text-[10px] font-mono text-neutral-500">
+                        {ord.invoiceNumber} · {ord.status.toUpperCase()}
+                      </p>
+                    </div>
+                    <span className="font-mono font-black text-neutral-900 dark:text-white tabular-nums shrink-0">
+                      ₹{ord.amount}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {isUnpaid && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={commerceBusyId === ord.id}
+                          onClick={async () => {
+                            setCommerceBusyId(ord.id);
+                            try {
+                              await api.retryOrder(ord.id);
+                              setCommerceMsg(t('পেমেন্ট পুনরায় শুরু হয়েছে।', 'Payment attempt retried.'));
+                              await loadCommerce();
+                            } catch (err) {
+                              setCommerceMsg(err instanceof Error ? err.message : 'Retry failed');
+                            } finally {
+                              setCommerceBusyId(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#FF9933] text-black font-black text-[10px]"
+                        >
+                          {t('রিট্রাই', 'Retry')}
+                        </button>
+                        {confirmCancelId === ord.id ? (
+                          <button
+                            type="button"
+                            disabled={commerceBusyId === ord.id}
+                            onClick={async () => {
+                              setCommerceBusyId(ord.id);
+                              try {
+                                await api.cancelOrder(ord.id, 'Cancelled in mobile app');
+                                setConfirmCancelId(null);
+                                setCommerceMsg(t('অর্ডার বাতিল হয়েছে।', 'Order cancelled.'));
+                                await loadCommerce();
+                              } catch (err) {
+                                setCommerceMsg(err instanceof Error ? err.message : 'Cancel failed');
+                              } finally {
+                                setCommerceBusyId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-black text-[10px]"
+                          >
+                            {t('নিশ্চিত বাতিল', 'Confirm Cancel')}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelId(ord.id)}
+                            className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 font-bold text-[10px]"
+                          >
+                            {t('বাতিল', 'Cancel')}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {inv && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvoice(inv)}
+                        className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-600 font-bold text-[10px]"
+                      >
+                        {t('ইনভয়েস দেখুন', 'View Invoice')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {selectedInvoice && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-3">
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl w-full max-w-sm p-4 border border-neutral-200 dark:border-neutral-800 space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-neutral-100 dark:border-neutral-800 pb-2">
+              <div>
+                <p className="text-[10px] font-black text-[#FF9933] uppercase">{selectedInvoice.issuerName}</p>
+                <p className="font-black text-sm">{selectedInvoice.invoiceNumber}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedInvoice(null)} className="p-1 text-neutral-500">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1 font-mono text-[11px] tabular-nums">
+              <div className="flex justify-between"><span>Course:</span><span className="font-sans font-bold text-right">{selectedInvoice.courseTitle}</span></div>
+              <div className="flex justify-between"><span>Status:</span><span className="uppercase font-bold">{selectedInvoice.status}</span></div>
+              <div className="flex justify-between"><span>Discount:</span><span>-₹{selectedInvoice.discountAmount}</span></div>
+              <div className="flex justify-between"><span>Tax:</span><span>₹{selectedInvoice.taxAmount}</span></div>
+              <div className="flex justify-between font-black text-sm pt-1 border-t border-neutral-200 dark:border-neutral-700">
+                <span>Total:</span><span>₹{selectedInvoice.totalAmount}</span>
+              </div>
+              {(selectedInvoice.refundedAmount ?? 0) > 0 && (
+                <div className="flex justify-between text-purple-600">
+                  <span>Refunded:</span><span>-₹{selectedInvoice.refundedAmount}</span>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedInvoice(null)}
+              className="w-full py-2.5 rounded-xl bg-[#FF9933] text-black font-black text-xs"
+            >
+              {t('বন্ধ করুন', 'Close')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 2. Edit Contact & Academic Info */}
       <form
@@ -400,6 +623,9 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
           {savingProfile ? '...' : t('পরিবর্তন সেভ করুন', 'Save Profile')}
         </button>
       </form>
+
+      {/* 2B. Notification Preferences & Registered Devices */}
+      <NotificationPreferencesPanel compact platform="android" />
 
       {/* 3. Active Sessions & Password */}
       <div className="bg-white dark:bg-neutral-900 p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800 space-y-3 text-xs">

@@ -54,12 +54,14 @@ interface WebsiteHomeProps {
   faculty?: PublicFacultyCard[];
   settings?: AppSettings;
   onSelectCourse: (course: Course) => void;
+  onSelectBatch?: (course: Course, batchId: string) => void;
   onExploreCourse?: (course: Course) => void;
   onExploreProgram?: (program: Program) => void;
   onOpenSearch?: () => void;
   onOpenAuth: () => void;
   onOpenMobileApp: () => void;
   onOpenTools: () => void;
+  onNavigatePath?: (target: string) => void;
 }
 
 function safeHref(url?: string): string | null {
@@ -86,12 +88,14 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
   faculty: propFaculty,
   settings: propSettings,
   onSelectCourse,
+  onSelectBatch,
   onExploreCourse,
   onExploreProgram,
   onOpenSearch,
   onOpenAuth,
   onOpenMobileApp,
-  onOpenTools
+  onOpenTools,
+  onNavigatePath
 }) => {
   const { isAuthenticated } = useAuth();
   const { t } = useLanguage();
@@ -137,6 +141,7 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
   const [contactMessage, setContactMessage] = useState('');
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactSuccess, setContactSuccess] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
 
   // FAQ & Resource Download feedback
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -227,9 +232,28 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     [studyMaterials]
   );
 
+  const activeGlobalAnnouncements = useMemo(() => {
+    const now = Date.now();
+    return (announcements || []).filter(a => {
+      if (a.target !== 'all') return false;
+      if (a.status && a.status !== 'published') return false;
+      if (a.startsAt && new Date(a.startsAt).getTime() > now) return false;
+      if (!a.isPermanent && a.expiresAt && new Date(a.expiresAt).getTime() <= now) return false;
+      return true;
+    });
+  }, [announcements]);
+
   const publicAnnouncements = useMemo(
-    () => (announcements || []).filter(a => a.target === 'all').slice(0, 4),
-    [announcements]
+    () => activeGlobalAnnouncements.slice(0, 4),
+    [activeGlobalAnnouncements]
+  );
+
+  const pinnedBannerAnnouncement = useMemo(
+    () =>
+      activeGlobalAnnouncements.find(
+        a => a.isEmergency || a.isBannerPinned || a.priority === 'high'
+      ),
+    [activeGlobalAnnouncements]
   );
 
   const getProgramCourses = (progId: string) =>
@@ -248,6 +272,7 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     e.preventDefault();
     if (!contactName || !contactPhone || !contactMessage) return;
     setContactSubmitting(true);
+    setContactError(null);
     try {
       await api.submitEnquiry({
         name: contactName,
@@ -263,15 +288,61 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
       setContactSubject('');
       setContactMessage('');
     } catch (err) {
-      console.error(err);
+      setContactError(
+        err instanceof Error
+          ? err.message
+          : t('দয়া করে সঠিক ফোন নম্বর ও তথ্য দিন।', 'Please check your phone number and enquiry details.')
+      );
     } finally {
       setContactSubmitting(false);
     }
   };
 
+  const publishedCmsFaqs = useMemo(
+    () =>
+      (cms?.faqs || [])
+        .filter(item => item.published !== false && (!item.placements || item.placements.includes('home')))
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999)),
+    [cms?.faqs]
+  );
+
+  const publishedTestimonials = useMemo(() => {
+    if (cms?.testimonials && cms.testimonials.length > 0) {
+      return cms.testimonials
+        .filter(tm => !tm.status || tm.status === 'published')
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    }
+    return [
+      {
+        id: 't1',
+        name: 'Souvik Giri',
+        exam: 'Madhyamik Candidate (Purba Medinipur)',
+        score: '94/100',
+        text: '“The live sessions simplified every electricity numerical, helping me score 94 in Madhyamik Physical Science.”',
+        textBn: '“চলতড়িৎ আর আলোর অঙ্ক নিয়ে আগে খুব ভয় পেতাম। ফিজিক্স ফরওয়ার্ডের লাইভ ক্লাসে স্টেপ বাই স্টেপ সমাধান শেখায় আমার ৯৪ নম্বর এসেছে।”'
+      },
+      {
+        id: 't2',
+        name: 'Priyanka Maiti',
+        exam: 'Class 11 Science (Tamluk)',
+        score: 'Top Ranker',
+        text: '“Calculus in Kinematics felt difficult initially. Re-watching recorded classes gave me complete clarity.”',
+        textBn: '“উচ্চমাধ্যমিক ফিজিক্সে ক্যালকুলাস প্রয়োগ করে গতিসূত্র প্রতিষ্ঠা রেকর্ডেড ক্লাস দেখে একদম পরিষ্কার হয়ে গেছে।”'
+      },
+      {
+        id: 't3',
+        name: 'Debabrata Das (Guardian)',
+        exam: 'Contai Model School Parent',
+        score: 'Verified Parent',
+        text: '“Detailed mock test reports and direct teacher accessibility keep students consistent.”',
+        textBn: '“নিয়মিত মক টেস্টের ফলাফল ও পারফরম্যান্স রিপোর্ট পাওয়া যায়। সরাসরি শিক্ষকদের সাথে যোগাযোগ করা সহজ।”'
+      }
+    ];
+  }, [cms?.testimonials]);
+
   const faqs =
     cms?.faqs && cms.faqs.length > 0
-      ? cms.faqs.map(item => ({
+      ? publishedCmsFaqs.map(item => ({
           qBn: item.questionBn || item.question,
           qEn: item.question,
           aBn: item.answerBn || item.answer,
@@ -354,7 +425,43 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     0
   );
 
+  const handleCmsLinkNavigation = (e: React.MouseEvent<HTMLAnchorElement>, rawUrl?: string | null) => {
+    if (!rawUrl) return;
+    if (rawUrl.startsWith('/') && onNavigatePath) {
+      e.preventDefault();
+      onNavigatePath(rawUrl);
+    }
+  };
+
+  const heroPrimaryHref = safeHref(cms?.heroPrimaryCtaUrl) || '#programs';
+  const heroSecondaryHref = safeHref(cms?.heroSecondaryCtaUrl) || '#courses';
+  const heroDisplayImage = cms?.heroBannerImage || cms?.heroIllustrationUrl || '';
+  const heroMobileImage = cms?.heroMobileImageUrl || heroDisplayImage;
+
   const orderedSectionBlocks: { id: string; order: number; element: React.ReactNode }[] = [
+    {
+      id: 'sec-promo',
+      order: sectionOrder('sec-promo', 0),
+      element:
+        isSectionEnabled('sec-promo') && cms?.promoBanner?.enabled ? (
+          <div key="sec-promo" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2">
+            <div className="p-3.5 rounded-2xl bg-[#111111] dark:bg-neutral-900 text-white border border-[#FF9933]/40 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[#FF9933]">
+                {t(cms.promoBanner.textBn || cms.promoBanner.text, cms.promoBanner.text)}
+              </span>
+              {cms.promoBanner.linkUrl && safeHref(cms.promoBanner.linkUrl) && (
+                <a
+                  href={safeHref(cms.promoBanner.linkUrl) || '#programs'}
+                  onClick={e => handleCmsLinkNavigation(e, safeHref(cms.promoBanner?.linkUrl))}
+                  className="px-3 py-1 rounded-lg bg-[#FF9933] text-black font-extrabold shrink-0"
+                >
+                  {t('দেখুন', 'View')}
+                </a>
+              )}
+            </div>
+          </div>
+        ) : null
+    },
     {
       id: 'sec-hero',
       order: sectionOrder('sec-hero', 1),
@@ -391,20 +498,38 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
                   )}
                 </p>
 
+                {(cms?.heroDescriptionBn || cms?.heroDescription) && (
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400 max-w-2xl leading-relaxed mx-auto lg:mx-0">
+                    {t(cms.heroDescriptionBn || cms.heroDescription || '', cms.heroDescription || cms.heroDescriptionBn || '')}
+                  </p>
+                )}
+
                 <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
                   <a
-                    href="#programs"
+                    href={heroPrimaryHref}
+                    onClick={e => handleCmsLinkNavigation(e, heroPrimaryHref)}
                     className="px-6 py-3.5 rounded-xl bg-[#FF9933] text-black font-extrabold text-sm hover:bg-[#ffaa55] transition-colors flex items-center gap-2"
                   >
-                    <span>{t('প্রোগ্রামসমূহ দেখুন', 'Explore Programs')}</span>
+                    <span>
+                      {t(
+                        cms?.heroPrimaryCtaTextBn || 'প্রোগ্রামসমূহ দেখুন',
+                        cms?.heroPrimaryCtaText || 'Explore Programs'
+                      )}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </a>
 
                   <a
-                    href="#courses"
+                    href={heroSecondaryHref}
+                    onClick={e => handleCmsLinkNavigation(e, heroSecondaryHref)}
                     className="px-6 py-3.5 rounded-xl bg-[#111111] dark:bg-neutral-800 text-white font-bold text-sm hover:bg-neutral-800 dark:hover:bg-neutral-700 transition-colors border border-neutral-800 dark:border-neutral-700"
                   >
-                    <span>{t('কোর্স ক্যাটালগ', 'Browse Courses')}</span>
+                    <span>
+                      {t(
+                        cms?.heroSecondaryCtaTextBn || 'কোর্স ক্যাটালগ',
+                        cms?.heroSecondaryCtaText || 'Browse Courses'
+                      )}
+                    </span>
                   </a>
 
                   {onOpenSearch && (
@@ -472,12 +597,17 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
                   </div>
 
                   <div className="relative rounded-2xl overflow-hidden mb-4 border border-neutral-200 dark:border-neutral-800 h-48 bg-neutral-950">
-                    {cms?.heroBannerImage ? (
-                      <img
-                        src={cms.heroBannerImage}
-                        alt="Physics Live Lecture"
-                        className="w-full h-48 object-cover"
-                      />
+                    {heroDisplayImage ? (
+                      <picture>
+                        {heroMobileImage && heroMobileImage !== heroDisplayImage && (
+                          <source media="(max-width: 639px)" srcSet={heroMobileImage} />
+                        )}
+                        <img
+                          src={heroDisplayImage}
+                          alt={t(cms?.heroBannerAltBn || 'ফিজিক্স লাইভ লেকচার', cms?.heroBannerAlt || 'Physics Live Lecture')}
+                          className="w-full h-48 object-cover"
+                        />
+                      </picture>
                     ) : (
                       <div
                         className="w-full h-48 flex items-center justify-center"
@@ -543,7 +673,7 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     {
       id: 'sec-stats',
       order: sectionOrder('sec-stats', 2),
-      element: (
+      element: isSectionEnabled('sec-stats') ? (
         <section key="sec-stats" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="bg-[#111111] text-white rounded-3xl p-7 sm:p-9 border border-neutral-800">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 text-center">
@@ -568,7 +698,7 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
             </div>
           </div>
         </section>
-      )
+      ) : null
     },
     {
       id: 'sec-programs',
@@ -1005,7 +1135,7 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
                       {matchedCourse && (
                         <button
                           type="button"
-                          onClick={() => onSelectCourse(matchedCourse)}
+                          onClick={() => (onSelectBatch ? onSelectBatch(matchedCourse, batch.id) : onSelectCourse(matchedCourse))}
                           className="w-full py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-[#FF9933] hover:text-black text-neutral-900 dark:text-white font-bold text-xs transition-colors"
                         >
                           {t('ব্যাচে ভর্তি হোন', 'Join Batch')}
@@ -1339,115 +1469,129 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     {
       id: 'sec-testimonials',
       order: sectionOrder('sec-testimonials', 9),
-      element: isSectionEnabled('sec-testimonials') ? (
-        <section key="sec-testimonials" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="text-center max-w-2xl mx-auto space-y-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-              {t('শিক্ষার্থী ও অভিভাবকদের মতামত', 'Student & Parent Testimonials')}
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
-              {t('ফিজিক্স ফরওয়ার্ডের সাথে সাফল্যের গল্প', 'Real Stories of Progress')}
-            </h2>
-          </div>
+      element:
+        isSectionEnabled('sec-testimonials') && publishedTestimonials.length > 0 ? (
+          <section key="sec-testimonials" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
+                {t('শিক্ষার্থী ও অভিভাবকদের মতামত', 'Student & Parent Testimonials')}
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
+                {t('ফিজিক্স ফরওয়ার্ডের সাথে সাফল্যের গল্প', 'Real Stories of Progress')}
+              </h2>
+            </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {(cms?.testimonials && cms.testimonials.length > 0
-              ? cms.testimonials
-              : [
-                  {
-                    id: 't1',
-                    name: 'Souvik Giri',
-                    exam: 'Madhyamik Candidate (Purba Medinipur)',
-                    score: '94/100',
-                    text: '“The live sessions simplified every electricity numerical, helping me score 94 in Madhyamik Physical Science.”',
-                    textBn: '“চলতড়িৎ আর আলোর অঙ্ক নিয়ে আগে খুব ভয় পেতাম। ফিজিক্স ফরওয়ার্ডের লাইভ ক্লাসে স্টেপ বাই স্টেপ সমাধান শেখায় আমার ৯৪ নম্বর এসেছে।”'
-                  },
-                  {
-                    id: 't2',
-                    name: 'Priyanka Maiti',
-                    exam: 'Class 11 Science (Tamluk)',
-                    score: 'Top Ranker',
-                    text: '“Calculus in Kinematics felt difficult initially. Re-watching recorded classes gave me complete clarity.”',
-                    textBn: '“উচ্চমাধ্যমিক ফিজিক্সে ক্যালকুলাস প্রয়োগ করে গতিসূত্র প্রতিষ্ঠা রেকর্ডেড ক্লাস দেখে একদম পরিষ্কার হয়ে গেছে।”'
-                  },
-                  {
-                    id: 't3',
-                    name: 'Debabrata Das (Guardian)',
-                    exam: 'Contai Model School Parent',
-                    score: 'Verified Parent',
-                    text: '“Detailed mock test reports and direct teacher accessibility keep students consistent.”',
-                    textBn: '“নিয়মিত মক টেস্টের ফলাফল ও পারফরম্যান্স রিপোর্ট পাওয়া যায়। সরাসরি শিক্ষকদের সাথে যোগাযোগ করা সহজ।”'
-                  }
-                ]
-            ).map((tm, idx) => (
-              <div
-                key={tm.id || idx}
-                className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-4"
-              >
-                <div className="flex items-center gap-1 text-amber-400">★★★★★</div>
-                <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed italic">
-                  {t(tm.textBn || tm.text, tm.text)}
-                </p>
-                <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-bold text-neutral-900 dark:text-white">{tm.name}</p>
-                    <p className="text-neutral-500 dark:text-neutral-400">{tm.exam}</p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {publishedTestimonials.map((tm, idx) => (
+                <div
+                  key={tm.id || idx}
+                  className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-4"
+                >
+                  <div className="flex items-center gap-1 text-amber-400">★★★★★</div>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed italic">
+                    {t(tm.textBn || tm.text, tm.text)}
+                  </p>
+                  <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-xs">
+                    <div>
+                      <p className="font-bold text-neutral-900 dark:text-white">{tm.name}</p>
+                      <p className="text-neutral-500 dark:text-neutral-400">{tm.exam}</p>
+                    </div>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">{tm.score}</span>
                   </div>
-                  <span className="text-emerald-700 dark:text-emerald-400 font-bold">{tm.score}</span>
                 </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null
+              ))}
+            </div>
+          </section>
+        ) : null
     },
     {
       id: 'sec-faq',
       order: sectionOrder('sec-faq', 10),
-      element: isSectionEnabled('sec-faq') ? (
-        <section key="sec-faq" className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-          <div className="text-center space-y-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
-              {t('সাধারণ জিজ্ঞাসা', 'Frequently Asked Questions')}
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
-              {t('প্রয়োজনীয় তথ্যাবলী ও প্রশ্নোত্তর', 'Answers to Your Questions')}
-            </h2>
-          </div>
+      element:
+        isSectionEnabled('sec-faq') && faqs.length > 0 ? (
+          <section key="sec-faq" className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div className="text-center space-y-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#FF9933]">
+                {t('সাধারণ জিজ্ঞাসা', 'Frequently Asked Questions')}
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white">
+                {t('প্রয়োজনীয় তথ্যাবলী ও প্রশ্নোত্তর', 'Answers to Your Questions')}
+              </h2>
+            </div>
 
-          <div className="space-y-3">
-            {faqs.map((item, idx) => (
-              <div
-                key={idx}
-                className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-xs"
-              >
-                <button
-                  type="button"
-                  aria-expanded={openFaq === idx}
-                  aria-controls={`faq-panel-${idx}`}
-                  onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
-                  className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-4 font-bold text-sm text-neutral-900 dark:text-white"
+            <div className="space-y-3">
+              {faqs.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-xs"
                 >
-                  <span>{t(item.qBn, item.qEn)}</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-neutral-500 dark:text-neutral-400 transition-transform ${
-                      openFaq === idx ? 'rotate-180 text-[#FF9933]' : ''
-                    }`}
-                  />
-                </button>
-                {openFaq === idx && (
-                  <div
-                    id={`faq-panel-${idx}`}
-                    className="p-4 sm:p-5 pt-3 text-xs sm:text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-950/60"
+                  <button
+                    type="button"
+                    aria-expanded={openFaq === idx}
+                    aria-controls={`faq-panel-${idx}`}
+                    onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
+                    className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-4 font-bold text-sm text-neutral-900 dark:text-white"
                   >
-                    {t(item.aBn, item.aEn)}
-                  </div>
-                )}
+                    <span>{t(item.qBn, item.qEn)}</span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-neutral-500 dark:text-neutral-400 transition-transform ${
+                        openFaq === idx ? 'rotate-180 text-[#FF9933]' : ''
+                      }`}
+                    />
+                  </button>
+                  {openFaq === idx && (
+                    <div
+                      id={`faq-panel-${idx}`}
+                      className="p-4 sm:p-5 pt-3 text-xs sm:text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-950/60"
+                    >
+                      {t(item.aBn, item.aEn)}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null
+    },
+    {
+      id: 'sec-app-promo',
+      order: sectionOrder('sec-app-promo', 11),
+      element:
+        isSectionEnabled('sec-app-promo') && cms?.appPromo?.enabled !== false ? (
+          <section key="sec-app-promo" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="bg-[#111111] text-white rounded-3xl p-7 sm:p-10 border border-neutral-800 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+              <div className="space-y-2 max-w-2xl">
+                <p className="text-xs font-extrabold uppercase tracking-widest text-[#FF9933]">
+                  {t(cms?.appPromo?.badgeBn || 'মোবাইল ও ওয়েব সিঙ্ক', cms?.appPromo?.badge || 'Unified Learning Experience')}
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-black text-white">
+                  {t(
+                    cms?.appPromo?.titleBn || 'মোবাইল অ্যাপেও একই অ্যাকাউন্টে শিখুন',
+                    cms?.appPromo?.title || 'Learn Seamlessly on the Student Mobile App'
+                  )}
+                </h2>
+                <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
+                  {t(
+                    cms?.appPromo?.descriptionBn ||
+                      'লাইভ ক্লাস, রেকর্ডেড লেকচার, প্র্যাকটিস প্রশ্ন ও ফিজিক্স টুলকিট মোবাইল অ্যাপ এবং ওয়েবসাইট উভয় জায়গায় রিয়েল-টাইমে সিঙ্ক থাকে।',
+                    cms?.appPromo?.description ||
+                      'Access your enrolled courses, live classes, recordings, timed exams, and Physics Toolkit synced seamlessly across web and mobile.'
+                  )}
+                </p>
               </div>
-            ))}
-          </div>
-        </section>
-      ) : null
+              <button
+                type="button"
+                onClick={onOpenMobileApp}
+                className="px-6 py-3.5 rounded-xl bg-[#FF9933] hover:bg-[#ffaa55] text-black font-black text-xs inline-flex items-center gap-2 shrink-0 min-h-[44px]"
+              >
+                <span>
+                  {t(cms?.appPromo?.ctaTextBn || 'মোবাইল অ্যাপ খুলুন', cms?.appPromo?.ctaText || 'Open Student Mobile App')}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </section>
+        ) : null
     },
     {
       id: 'sec-contact',
@@ -1638,6 +1782,10 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
                       />
                     </div>
 
+                    {contactError && (
+                      <p className="text-xs font-bold text-red-600 dark:text-red-400">{contactError}</p>
+                    )}
+
                     <button
                       type="submit"
                       disabled={contactSubmitting}
@@ -1655,7 +1803,7 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
     },
     {
       id: 'sec-social',
-      order: sectionOrder('sec-social', 12),
+      order: sectionOrder('sec-social', 13),
       element: isSectionEnabled('sec-social') ? (
         <WebsiteSocialSection key="sec-social" channels={effectiveSettings?.socialChannels} />
       ) : null
@@ -1666,20 +1814,34 @@ export const WebsiteHome: React.FC<WebsiteHomeProps> = ({
 
   return (
     <div className="space-y-14 sm:space-y-20">
-      {cms?.promoBanner?.enabled && (
+      {pinnedBannerAnnouncement && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2">
-          <div className="p-3.5 rounded-2xl bg-[#111111] dark:bg-neutral-900 text-white border border-[#FF9933]/40 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-            <span className="font-bold text-[#FF9933]">
-              {t(cms.promoBanner.textBn || cms.promoBanner.text, cms.promoBanner.text)}
-            </span>
-            {cms.promoBanner.linkUrl && safeHref(cms.promoBanner.linkUrl) && (
-              <a
-                href={safeHref(cms.promoBanner.linkUrl) || '#programs'}
-                className="px-3 py-1 rounded-lg bg-[#FF9933] text-black font-extrabold shrink-0"
+          <div
+            className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+              pinnedBannerAnnouncement.isEmergency
+                ? 'bg-red-950 text-white border-red-500/60'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 border-[#FF9933]/50'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`px-2 py-0.5 rounded font-black uppercase text-[10px] shrink-0 ${
+                  pinnedBannerAnnouncement.isEmergency
+                    ? 'bg-red-600 text-white'
+                    : 'bg-[#FF9933] text-black'
+                }`}
               >
-                {t('দেখুন', 'View')}
-              </a>
-            )}
+                {pinnedBannerAnnouncement.isEmergency ? t('জরুরি', 'Emergency') : t('গুরুত্বপূর্ণ', 'Notice')}
+              </span>
+              <div className="min-w-0">
+                <span className="font-extrabold mr-1.5">
+                  {t(pinnedBannerAnnouncement.titleBn || pinnedBannerAnnouncement.title, pinnedBannerAnnouncement.title)}:
+                </span>
+                <span className="opacity-90">
+                  {t(pinnedBannerAnnouncement.messageBn || pinnedBannerAnnouncement.message, pinnedBannerAnnouncement.message)}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       )}

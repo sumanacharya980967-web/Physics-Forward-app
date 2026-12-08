@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { MobileSocialConnect } from '../social/OfficialSocialChannels';
 import { NotificationPreferencesPanel } from '../student/NotificationPreferencesPanel';
 import {
@@ -52,7 +52,7 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
   mediums,
   courses
 }) => {
-  const { user, logout, refreshUser } = useAuth();
+  const { user, authReady, isAuthenticated, logout, refreshUser } = useAuth();
   const { t, lang, languages, setLanguage } = useLanguage();
   const { resolvedTheme, toggleTheme } = useTheme();
 
@@ -105,6 +105,7 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
   }, [user]);
 
   const loadSessions = async () => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     try {
       const list = await api.getSessions();
       setSessions(list);
@@ -114,6 +115,7 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
   };
 
   const loadCommerce = async () => {
+    if (!authReady || !isAuthenticated || !getAuthToken()) return;
     try {
       const [enr, ords, invs] = await Promise.all([
         api.getEnrollments().catch(() => []),
@@ -131,7 +133,7 @@ export const MobileProfileSupportTab: React.FC<MobileProfileSupportTabProps> = (
   useEffect(() => {
     loadSessions();
     loadCommerce();
-  }, [user?.id]);
+  }, [authReady, isAuthenticated, user?.id]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();

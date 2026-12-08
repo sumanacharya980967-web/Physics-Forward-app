@@ -24,7 +24,7 @@ import {
   FinanceDashboardReport,
   User
 } from '../../types';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { CriticalConfirmModal, CriticalConfirmConfig } from './CriticalConfirmModal';
 import {
   CreditCard,
@@ -66,8 +66,9 @@ export const AdminCommerceTab: React.FC<AdminCommerceTabProps> = ({
   onRefreshData
 }) => {
   const { t, lang } = useLanguage();
-  const { hasPermission } = useAuth();
-  const canRefund = hasPermission('refund_orders') || hasPermission('financial_reports');
+  const { authReady, isAuthenticated, user, hasPermission } = useAuth();
+  const canAccessFinance = hasPermission('financial_reports');
+  const canRefund = hasPermission('refund_orders') || canAccessFinance;
 
   const [subTab, setSubTab] = useState<'overview' | 'orders' | 'enrollments' | 'pricing' | 'coupons' | 'reconciliation'>('overview');
   const [loading, setLoading] = useState(false);
@@ -189,6 +190,7 @@ export const AdminCommerceTab: React.FC<AdminCommerceTabProps> = ({
   );
 
   const loadAllCommerce = async () => {
+    if (!authReady || !isAuthenticated || !getAuthToken() || !canAccessFinance) return;
     setLoading(true);
     try {
       const [
@@ -240,7 +242,7 @@ export const AdminCommerceTab: React.FC<AdminCommerceTabProps> = ({
 
   useEffect(() => {
     loadAllCommerce();
-  }, [activeFilters]);
+  }, [activeFilters, authReady, isAuthenticated, user?.id, canAccessFinance]);
 
   useEffect(() => {
     if (!manCourseId && courses.length > 0) {
@@ -255,13 +257,13 @@ export const AdminCommerceTab: React.FC<AdminCommerceTabProps> = ({
   }, [courses.length, batches.length]);
 
   useEffect(() => {
-    if (!waitlistBatchId) return;
+    if (!waitlistBatchId || !authReady || !isAuthenticated || !getAuthToken() || !canAccessFinance) return;
     setLoadingWaitlist(true);
     api.getBatchWaitlist(waitlistBatchId)
       .then(list => setWaitlistEntries(Array.isArray(list) ? list : []))
       .catch(() => setWaitlistEntries([]))
       .finally(() => setLoadingWaitlist(false));
-  }, [waitlistBatchId]);
+  }, [waitlistBatchId, authReady, isAuthenticated, user?.id, canAccessFinance]);
 
   useEffect(() => {
     if (pricingTargetType === 'course') {

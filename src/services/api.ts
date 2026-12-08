@@ -185,6 +185,18 @@ async function fetchJson<T>(url: string, options?: RequestInit, fallbackData?: T
     const res = await fetch(url, { ...options, headers });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
+      if (
+        res.status === 401 &&
+        token &&
+        !url.startsWith('/api/auth/login') &&
+        !url.startsWith('/api/auth/verify-reauth') &&
+        !url.startsWith('/api/auth/change-password')
+      ) {
+        setAuthToken(null);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('pfw:session-invalid'));
+        }
+      }
       const msg = data?.error || data?.message || `HTTP error! status: ${res.status}`;
       const apiErr = new Error(msg) as Error & {
         status?: number;

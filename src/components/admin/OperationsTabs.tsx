@@ -530,7 +530,8 @@ interface PaymentsTabProps {
 
 export const PaymentsTab: React.FC<PaymentsTabProps> = ({ orders = [], onRefreshData }) => {
   const { t, lang } = useLanguage();
-  const { authReady, isAuthenticated, user } = useAuth();
+  const { authReady, isAuthenticated, user, hasPermission } = useAuth();
+  const canReadCoupons = hasPermission('financial_reports');
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentOrder['status']>('all');
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -550,9 +551,9 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({ orders = [], onRefresh
 
   useEffect(() => {
     api.getSettings().then(s => setSettings(s)).catch(() => {});
-    if (!authReady || !isAuthenticated || !getAuthToken()) return;
+    if (!authReady || !isAuthenticated || !getAuthToken() || !canReadCoupons) return;
     api.getCoupons().then(c => setCoupons(c || [])).catch(() => {});
-  }, [authReady, isAuthenticated, user?.id]);
+  }, [authReady, isAuthenticated, user?.id, canReadCoupons]);
 
   const filteredOrders = orders.filter(o => statusFilter === 'all' || o.status === statusFilter);
   const totalCollected = orders
@@ -893,7 +894,9 @@ function inferAuditCategory(log: AuditLog): AuditCategoryFilter {
 
 export const AuditLogsTab: React.FC = () => {
   const { t } = useLanguage();
-  const { authReady, isAuthenticated, user } = useAuth();
+  const { authReady, isAuthenticated, user, hasPermission } = useAuth();
+  const canReadAuditLogs = hasPermission('security_config') || hasPermission('financial_reports');
+  const canReadIntegrations = hasPermission('security_config') || hasPermission('system_settings');
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [readiness, setReadiness] = useState<{
     items: {
@@ -914,9 +917,13 @@ export const AuditLogsTab: React.FC = () => {
 
   useEffect(() => {
     if (!authReady || !isAuthenticated || !getAuthToken()) return;
-    api.getAuditLogs().then(data => setLogs(data || [])).catch(() => {});
-    api.getIntegrationReadiness().then(data => setReadiness(data)).catch(() => {});
-  }, [authReady, isAuthenticated, user?.id]);
+    if (canReadAuditLogs) {
+      api.getAuditLogs().then(data => setLogs(data || [])).catch(() => {});
+    }
+    if (canReadIntegrations) {
+      api.getIntegrationReadiness().then(data => setReadiness(data)).catch(() => {});
+    }
+  }, [authReady, isAuthenticated, user?.id, canReadAuditLogs, canReadIntegrations]);
 
   const filtered = logs.filter(l => {
     const matchesStatus = statusFilter === 'all' || (l.status || 'success') === statusFilter;

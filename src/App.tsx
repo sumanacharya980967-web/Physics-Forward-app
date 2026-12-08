@@ -77,7 +77,7 @@ import {
 } from 'lucide-react';
 
 const MainAppContent: React.FC = () => {
-  const { user, isAuthenticated, authReady, isAdminRole, switchRole, refreshUser } = useAuth();
+  const { user, isAuthenticated, authReady, isAdminRole, hasPermission, switchRole, refreshUser } = useAuth();
   const userIsAdmin = isAdminRole();
   const { t } = useLanguage();
   const { syncFromSettings } = useTheme();
@@ -176,8 +176,12 @@ const MainAppContent: React.FC = () => {
         api.getAssignments().catch(() => INITIAL_ASSIGNMENTS),
         hasAuthToken ? api.getOrders().catch(() => []) : Promise.resolve([]),
         api.getNotifications().catch(() => INITIAL_ANNOUNCEMENTS),
-        hasAuthToken && userIsAdmin ? api.getEnquiries().catch(() => INITIAL_ENQUIRIES) : Promise.resolve([]),
-        hasAuthToken && userIsAdmin ? api.getCoupons().catch(() => INITIAL_COUPONS) : Promise.resolve([]),
+        hasAuthToken && (hasPermission('support_enquiries') || hasPermission('student_database'))
+          ? api.getEnquiries().catch(() => INITIAL_ENQUIRIES)
+          : Promise.resolve([]),
+        hasAuthToken && hasPermission('financial_reports')
+          ? api.getCoupons().catch(() => INITIAL_COUPONS)
+          : Promise.resolve([]),
         api.getFaculty().catch(() => []),
         api.getCmsPublicBundle().catch(() => null)
       ]);
@@ -241,7 +245,7 @@ const MainAppContent: React.FC = () => {
       clearInterval(interval);
       eventSource?.close();
     };
-  }, [authReady, userIsAdmin, isAuthenticated, user?.id]);
+  }, [authReady, userIsAdmin, isAuthenticated, user?.id, (user?.permissions || []).join(',')]);
 
   const resolveRoute = async (
     rawPathname: string,

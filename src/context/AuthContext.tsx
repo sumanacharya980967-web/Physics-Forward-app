@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { User, UserRole, UserSession } from '../types';
 import { INITIAL_USERS } from '../data/mockData';
 import { api, getAuthToken, setAuthToken } from '../services/api';
@@ -66,8 +66,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const userRef = useRef<User | null>(user);
+  const sessionRecoveryRef = useRef<boolean>(false);
 
   useEffect(() => {
+    userRef.current = user;
     if (user) {
       localStorage.setItem('pfw_user', JSON.stringify(user));
     } else {
@@ -98,10 +101,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (demo?.token && demo?.user) {
               setAuthToken(demo.token);
               if (active) setUser(demo.user);
+              return;
             }
           } catch {
-            // Offline preview fallback remains graceful
+            // Production or unauthenticated: clear stale user state so protected polling stops cleanly
           }
+          if (active) setUser(null);
         }
       } finally {
         if (active) setAuthReady(true);
@@ -110,6 +115,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initSession();
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Automatically recover (in dev) or sign out (in production) if a background poll hits an invalidated token (401)
+  useEffect(() => {
+    const handleSessionInvalid = async () => {
+      if (sessionRecoveryRef.current) return;
+      sessionRecoveryRef.current = true;
+      setAuthToken(null);
+      try {
+        const currentUser = userRef.current;
+        if (import.meta.env.DEV && currentUser) {
+          try {
+            const demo = await api.demoSwitch(currentUser.role);
+            if (demo?.token && demo?.user) {
+              setAuthToken(demo.token);
+              setUser(demo.user);
+              return;
+            }
+          } catch {
+            // Fall through to clean logout
+          }
+        }
+        setUser(null);
+      } finally {
+        setTimeout(() => {
+          sessionRecoveryRef.current = false;
+        }, 2000);
+      }
+    };
+    window.addEventListener('pfw:session-invalid', handleSessionInvalid);
+    return () => {
+      window.removeEventListener('pfw:session-invalid', handleSessionInvalid);
     };
   }, []);
 
